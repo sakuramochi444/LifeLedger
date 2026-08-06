@@ -1,22 +1,44 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
-type Transaction = {
-  id: string;
-  title: string;
-  note: string;
-  category: string;
-  occurredOn: string;
-  amountMinor: number;
-  kind: "income" | "expense";
-  createdAt: string;
+type Tab = "overview" | "transactions" | "subscriptions" | "budget" | "settings";
+type ModalKind = "transaction" | "subscription" | "budget" | null;
+type Transaction = { id: string; title: string; note: string; category: string; occurredOn: string; amountMinor: number; kind: "income" | "expense"; createdAt: string };
+type Subscription = { id: string; name: string; amountMinor: number; billingDay: number; category: string; isActive: boolean; createdAt: string };
+type Budget = { id: string; category: string; limitMinor: number; createdAt: string; updatedAt: string };
+type Settings = {
+  displayName: string;
+  theme: "system" | "light" | "dark";
+  accent: "forest" | "coral" | "amber" | "blue";
+  compactMode: boolean;
+  hideAmounts: boolean;
+  monthStartDay: number;
+  defaultKind: "expense" | "income";
+  defaultTab: Exclude<Tab, "settings">;
+  budgetAlerts: boolean;
+  budgetAlertPercent: number;
+  billReminders: boolean;
+  weeklySummary: boolean;
 };
 
+const defaultSettings: Settings = {
+  displayName: "", theme: "system", accent: "forest", compactMode: false, hideAmounts: false,
+  monthStartDay: 1, defaultKind: "expense", defaultTab: "overview", budgetAlerts: true,
+  budgetAlertPercent: 80, billReminders: true, weeklySummary: false,
+};
+const categories = ["食費", "住まい", "暮らし", "交通", "交際費", "医療", "その他"];
 const categoryColors: Record<string, string> = {
   住まい: "#ef684f", 食費: "#f1ad4b", 暮らし: "#1b4b44", 交通: "#6f91ae",
   交際費: "#9a75a3", 医療: "#6aa18d", 収入: "#62a488", その他: "#d5cec1",
 };
+const navItems: { id: Tab; icon: string; label: string }[] = [
+  { id: "overview", icon: "⌂", label: "ホーム" },
+  { id: "transactions", icon: "↕", label: "取引" },
+  { id: "subscriptions", icon: "↻", label: "サブスク" },
+  { id: "budget", icon: "◎", label: "予算" },
+  { id: "settings", icon: "⚙", label: "設定" },
+];
 const yen = new Intl.NumberFormat("ja-JP", { style: "currency", currency: "JPY", maximumFractionDigits: 0 });
 const shortYen = new Intl.NumberFormat("ja-JP", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -25,94 +47,105 @@ function formatDate(value: string) {
   return `${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
-async function fetchTransactions() {
-  const response = await fetch("/api/transactions", { cache: "no-store" });
-  const body = await response.json() as {
-    transactions?: Transaction[];
-    error?: string;
-  };
-  if (!response.ok) {
-    throw new Error(body.error || "取引を読み込めませんでした。");
-  }
-  return body.transactions ?? [];
+async function readJson<T>(response: Response): Promise<T> {
+  const body = await response.json() as T & { error?: string };
+  if (!response.ok) throw new Error(body.error || "データを処理できませんでした。");
+  return body;
 }
 
 export default function Home() {
-  const [active, setActive] = useState("overview");
-  const [monthIndex, setMonthIndex] = useState(7);
+  const now = useMemo(() => new Date(), []);
+  const [active, setActive] = useState<Tab>("overview");
+  const [year] = useState(now.getFullYear());
+  const [monthIndex, setMonthIndex] = useState(now.getMonth());
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [settings, setSettings] = useState<Settings>(defaultSettings);
+  const [modal, setModal] = useState<ModalKind>(null);
   const [type, setType] = useState<"expense" | "income">("expense");
   const [toast, setToast] = useState("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const tabTouched = useRef(false);
 
   const showToast = (message: string) => {
     setToast(message);
     window.setTimeout(() => setToast(""), 2600);
   };
 
-  const loadTransactions = async () => {
+  const selectTab = (tab: Tab) => {
+    tabTouched.current = true;
+    setActive(tab);
+    setError("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const loadData = async () => {
     setLoading(true);
     setError("");
     try {
-      setTransactions(await fetchTransactions());
+      const [transactionData, appData] = await Promise.all([
+        fetch("/api/transactions", { cache: "no-store" }).then((response) => readJson<{ transactions: Transaction[] }>(response)),
+        fetch("/api/app-data", { cache: "no-store" }).then((response) => readJson<{ subscriptions: Subscription[]; budgets: Budget[]; settings: Settings }>(response)),
+      ]);
+      setTransactions(transactionData.transactions ?? []);
+      setSubscriptions(appData.subscriptions ?? []);
+      setBudgets(appData.budgets ?? []);
+      setSettings(appData.settings ?? defaultSettings);
+      setType((appData.settings ?? defaultSettings).defaultKind);
+      if (!tabTouched.current) setActive((appData.settings ?? defaultSettings).defaultTab);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "取引を読み込めませんでした。");
+      setError(cause instanceof Error ? cause.message : "データを読み込めませんでした。");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    let cancelled = false;
-    void fetchTransactions()
-      .then((rows) => {
-        if (!cancelled) setTransactions(rows);
-      })
-      .catch((cause) => {
-        if (!cancelled) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : "取引を読み込めませんでした。",
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+    const loadTimer = window.setTimeout(() => void loadData(), 0);
+    return () => window.clearTimeout(loadTimer);
   }, []);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = settings.theme;
+    root.dataset.accent = settings.accent;
+    root.dataset.compact = String(settings.compactMode);
+    root.dataset.hideAmounts = String(settings.hideAmounts);
+  }, [settings]);
+
   const selectedMonth = `${monthIndex + 1}`.padStart(2, "0");
-  const monthTransactions = useMemo(() => transactions.filter((item) => item.occurredOn.startsWith(`2026-${selectedMonth}`)), [transactions, selectedMonth]);
+  const monthTransactions = useMemo(() => transactions.filter((item) => item.occurredOn.startsWith(`${year}-${selectedMonth}`)), [transactions, selectedMonth, year]);
   const totals = useMemo(() => ({
     income: monthTransactions.filter((item) => item.kind === "income").reduce((sum, item) => sum + item.amountMinor, 0),
     expense: monthTransactions.filter((item) => item.kind === "expense").reduce((sum, item) => sum + item.amountMinor, 0),
   }), [monthTransactions]);
   const filteredTransactions = useMemo(() => monthTransactions.filter((item) => `${item.title} ${item.note} ${item.category}`.toLowerCase().includes(query.toLowerCase())), [monthTransactions, query]);
-  const categories = useMemo(() => {
-    const expenses = monthTransactions.filter((item) => item.kind === "expense");
+  const categoryTotals = useMemo(() => {
     const amounts = new Map<string, number>();
-    expenses.forEach((item) => amounts.set(item.category, (amounts.get(item.category) ?? 0) + item.amountMinor));
+    monthTransactions.filter((item) => item.kind === "expense").forEach((item) => amounts.set(item.category, (amounts.get(item.category) ?? 0) + item.amountMinor));
     return [...amounts.entries()].map(([name, value]) => ({ name, value, percent: totals.expense ? Math.round(value / totals.expense * 100) : 0, color: categoryColors[name] ?? categoryColors.その他 })).sort((a, b) => b.value - a.value);
   }, [monthTransactions, totals.expense]);
-  const donutBackground = categories.length ? `conic-gradient(${categories.reduce<string[]>((parts, item, index) => { const start = categories.slice(0, index).reduce((sum, entry) => sum + entry.percent, 0); parts.push(`${item.color} ${start}% ${Math.min(100, start + item.percent)}%`); return parts; }, []).join(",")})` : "#e8e3da";
+  const donutBackground = categoryTotals.length ? `conic-gradient(${categoryTotals.reduce<string[]>((parts, item, index) => { const start = categoryTotals.slice(0, index).reduce((sum, entry) => sum + entry.percent, 0); parts.push(`${item.color} ${start}% ${Math.min(100, start + item.percent)}%`); return parts; }, []).join(",")})` : "#e8e3da";
   const sixMonths = useMemo(() => Array.from({ length: 6 }, (_, index) => {
-    const month = monthIndex - 5 + index;
-    const key = `2026-${`${month + 1}`.padStart(2, "0")}`;
+    const date = new Date(year, monthIndex - 5 + index, 1);
+    const key = `${date.getFullYear()}-${`${date.getMonth() + 1}`.padStart(2, "0")}`;
     const rows = transactions.filter((item) => item.occurredOn.startsWith(key));
-    return { label: `${month + 1}月`, income: rows.filter((item) => item.kind === "income").reduce((sum, item) => sum + item.amountMinor, 0), expense: rows.filter((item) => item.kind === "expense").reduce((sum, item) => sum + item.amountMinor, 0) };
-  }), [transactions, monthIndex]);
+    return { label: `${date.getMonth() + 1}月`, income: rows.filter((item) => item.kind === "income").reduce((sum, item) => sum + item.amountMinor, 0), expense: rows.filter((item) => item.kind === "expense").reduce((sum, item) => sum + item.amountMinor, 0) };
+  }), [transactions, monthIndex, year]);
   const chartMax = Math.max(1, ...sixMonths.flatMap((item) => [item.income, item.expense]));
+  const subscriptionTotal = subscriptions.filter((item) => item.isActive).reduce((sum, item) => sum + item.amountMinor, 0);
+  const amount = (value: number) => settings.hideAmounts ? "••••" : yen.format(value);
 
-  const goTo = (id: string) => { setActive(id); document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const openAdd = (kind?: Exclude<ModalKind, null>) => {
+    const next = kind ?? (active === "subscriptions" ? "subscription" : active === "budget" ? "budget" : "transaction");
+    if (next === "transaction") setType(settings.defaultKind);
+    setError("");
+    setModal(next);
+  };
 
   const addTransaction = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -121,84 +154,213 @@ export default function Home() {
     const payload = { title: String(data.get("title") || "").trim(), note: String(data.get("note") || "").trim(), category: String(data.get("category") || "その他"), occurredOn: String(data.get("occurredOn") || ""), amountMinor: Number(data.get("amount")), kind: type };
     setSaving(true); setError("");
     try {
-      const response = await fetch("/api/transactions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
-      const body = await response.json() as { transaction?: Transaction; error?: string };
-      if (!response.ok || !body.transaction) throw new Error(body.error || "保存できませんでした。");
-      setTransactions((current) => [body.transaction!, ...current]);
+      const body = await fetch("/api/transactions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }).then((response) => readJson<{ transaction: Transaction }>(response));
+      setTransactions((current) => [body.transaction, ...current]);
       setMonthIndex(Number(payload.occurredOn.slice(5, 7)) - 1);
-      form.reset(); setModalOpen(false); showToast(`${payload.title}を記録しました`);
+      form.reset(); setModal(null); showToast(`${payload.title}を記録しました`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "保存できませんでした。"); }
     finally { setSaving(false); }
   };
 
-  const deleteTransaction = async (item: Transaction) => {
+  const addSubscription = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setSaving(true); setError("");
+    try {
+      const body = await fetch("/api/app-data", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "subscription", name: data.get("name"), amountMinor: Number(data.get("amount")), billingDay: Number(data.get("billingDay")), category: data.get("category") }) }).then((response) => readJson<{ subscription: Subscription }>(response));
+      setSubscriptions((current) => [...current, body.subscription].sort((a, b) => a.billingDay - b.billingDay));
+      form.reset(); setModal(null); showToast("サブスクを追加しました");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "保存できませんでした。"); }
+    finally { setSaving(false); }
+  };
+
+  const addBudget = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setSaving(true); setError("");
+    try {
+      const body = await fetch("/api/app-data", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "budget", category: data.get("category"), limitMinor: Number(data.get("limit")) }) }).then((response) => readJson<{ budget: Budget }>(response));
+      setBudgets((current) => [...current.filter((item) => item.category !== body.budget.category), body.budget].sort((a, b) => a.category.localeCompare(b.category, "ja")));
+      form.reset(); setModal(null); showToast("予算を保存しました");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "保存できませんでした。"); }
+    finally { setSaving(false); }
+  };
+
+  const saveSettings = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSaving(true); setError("");
+    try {
+      const body = await fetch("/api/app-data", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "settings", ...settings }) }).then((response) => readJson<{ settings: Settings }>(response));
+      setSettings(body.settings); showToast("個人設定を保存しました");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "設定を保存できませんでした。"); }
+    finally { setSaving(false); }
+  };
+
+  const removeItem = async (resource: "subscription" | "budget", id: string, label: string) => {
+    if (!window.confirm(`「${label}」を削除しますか？`)) return;
+    const response = await fetch(`/api/app-data?resource=${resource}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!response.ok) return showToast("削除できませんでした");
+    if (resource === "subscription") setSubscriptions((current) => current.filter((item) => item.id !== id));
+    else setBudgets((current) => current.filter((item) => item.id !== id));
+    showToast("削除しました");
+  };
+
+  const removeTransaction = async (item: Transaction) => {
     if (!window.confirm(`「${item.title}」を削除しますか？`)) return;
     const response = await fetch(`/api/transactions?id=${encodeURIComponent(item.id)}`, { method: "DELETE" });
     if (response.ok) { setTransactions((current) => current.filter((row) => row.id !== item.id)); showToast("取引を削除しました"); }
     else showToast("削除できませんでした");
   };
 
+  const topAddLabel = active === "subscriptions" ? "サブスクを追加" : active === "budget" ? "予算を追加" : "取引を追加";
+
   return (
     <main className="app-shell">
       <aside className="sidebar" aria-label="メインナビゲーション">
-        <a className="brand" href="#overview" onClick={() => setActive("overview")}><span className="brand-symbol" aria-hidden="true"><i></i><i></i><i></i></span><span>LifeLedger</span></a>
-        <nav className="side-nav"><p className="nav-label">メニュー</p>
-          <button className={active === "overview" ? "active" : ""} onClick={() => goTo("overview")}><span>⌂</span>ホーム</button>
-          <button className={active === "transactions" ? "active" : ""} onClick={() => goTo("transactions")}><span>↕</span>取引</button>
-          <button className={active === "subscriptions" ? "active" : ""} onClick={() => goTo("subscriptions")}><span>↻</span>サブスク</button>
-          <button className={active === "budget" ? "active" : ""} onClick={() => goTo("budget")}><span>◎</span>予算・レポート</button>
+        <button className="brand" type="button" onClick={() => selectTab("overview")}><span className="brand-symbol" aria-hidden="true"><i></i><i></i><i></i></span><span>LifeLedger</span></button>
+        <nav className="side-nav" role="tablist" aria-label="機能タブ"><p className="nav-label">メニュー</p>
+          {navItems.map((item) => <button key={item.id} role="tab" aria-selected={active === item.id} className={active === item.id ? "active" : ""} onClick={() => selectTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}
         </nav>
         <div className="sidebar-card"><span className="card-doodle">✦</span><p>今月の記録</p><strong>{monthTransactions.length}件</strong><small>こまめな記録が、<br />未来の余白をつくります。</small></div>
-        <div className="profile"><span className="avatar">L</span><span><strong>LifeLedger</strong><small>あなたの家計</small></span></div>
+        <button className="profile profile-button" type="button" onClick={() => selectTab("settings")}><span className="avatar">{settings.displayName.slice(0, 1) || "L"}</span><span><strong>{settings.displayName || "LifeLedger"}</strong><small>個人設定を開く</small></span><b>›</b></button>
       </aside>
 
       <section className="workspace">
-        <header className="topbar"><div className="mobile-brand"><span className="brand-symbol"><i></i><i></i><i></i></span>LifeLedger</div>
-          <label className="search"><span>⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="取引を検索" placeholder="取引を検索..." /></label>
-          <div className="top-actions"><button className="add-button" onClick={() => { setError(""); setModalOpen(true); }}><span>＋</span>取引を追加</button></div>
+        <header className="topbar">
+          <div className="mobile-brand"><span className="brand-symbol"><i></i><i></i><i></i></span>LifeLedger</div>
+          {active === "transactions" ? <label className="search"><span>⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="取引を検索" placeholder="取引を検索..." /></label> : <div className="current-tab"><span>{navItems.find((item) => item.id === active)?.icon}</span>{navItems.find((item) => item.id === active)?.label}</div>}
+          <div className="top-actions">
+            {active !== "settings" && <button className="add-button" onClick={() => openAdd()}><span>＋</span>{topAddLabel}</button>}
+            <button className="settings-shortcut" type="button" aria-label="個人設定" onClick={() => selectTab("settings")}>⚙</button>
+          </div>
         </header>
 
-        <div className="content">
-          <section id="overview" className="intro section-anchor"><div><p className="eyebrow">MONTHLY OVERVIEW</p><h1>暮らしのお金を、ひと目で。</h1><p className="intro-copy">入力した取引から、今月の収支を自動で集計します。</p></div>
-            <div className="month-switcher"><button aria-label="前の月" onClick={() => setMonthIndex((i) => Math.max(5, i - 1))}>‹</button><strong>2026年 {monthIndex + 1}月</strong><button aria-label="次の月" onClick={() => setMonthIndex((i) => Math.min(11, i + 1))}>›</button></div>
-          </section>
-          {error && !modalOpen && <div className="data-error" role="alert">{error}<button onClick={() => void loadTransactions()}>再読み込み</button></div>}
+        <div className="content tab-content">
+          {error && !modal && <div className="data-error" role="alert">{error}<button onClick={() => void loadData()}>再読み込み</button></div>}
+          {loading ? <div className="loading-state">データを読み込んでいます…</div> : (
+            <div role="tabpanel" aria-label={navItems.find((item) => item.id === active)?.label} key={active} className="tab-panel">
+              {active === "overview" && <>
+                <PageHeading eyebrow="MONTHLY OVERVIEW" title="暮らしのお金を、ひと目で。" copy="各機能はタブで整理。必要な情報だけに集中できます。">
+                  <MonthSwitcher year={year} monthIndex={monthIndex} setMonthIndex={setMonthIndex} />
+                </PageHeading>
+                <section className="kpi-grid" aria-label="今月の概要">
+                  <article className="kpi-card balance-card"><div className="card-heading"><span>今月の収支</span><b className="trend positive">{monthTransactions.length}件</b></div><strong className="kpi-value private-amount">{amount(totals.income - totals.expense)}</strong><p>入力データからリアルタイム集計</p><span className="balance-orbit"></span></article>
+                  <article className="kpi-card"><div className="card-heading"><span>収入</span><button className="icon-add" aria-label="収入を追加" onClick={() => { setType("income"); setModal("transaction"); }}>＋</button></div><strong className="kpi-value private-amount">{amount(totals.income)}</strong><p><b className="green">{monthTransactions.filter((item) => item.kind === "income").length}件</b> の収入</p></article>
+                  <article className="kpi-card"><div className="card-heading"><span>支出</span><button className="icon-add coral-add" aria-label="支出を追加" onClick={() => { setType("expense"); setModal("transaction"); }}>＋</button></div><strong className="kpi-value private-amount">{amount(totals.expense)}</strong><p><b className="coral">{monthTransactions.filter((item) => item.kind === "expense").length}件</b> の支出</p></article>
+                  <article className="kpi-card"><div className="card-heading"><span>固定費</span><button className="icon-add amber-add" aria-label="サブスクを追加" onClick={() => setModal("subscription")}>＋</button></div><strong className="kpi-value private-amount">{amount(subscriptionTotal)}</strong><p>{subscriptions.length}件のサブスク</p></article>
+                </section>
+                <section className="dashboard-grid">
+                  <article className="panel spending-panel"><PanelTitle eyebrow="SPENDING BREAKDOWN" title="カテゴリ別の支出" addLabel="支出を追加" onAdd={() => { setType("expense"); setModal("transaction"); }} />
+                    {categoryTotals.length ? <div className="spending-body"><div className="donut" style={{ background: donutBackground }} role="img" aria-label={`支出合計${yen.format(totals.expense)}`}><div><small>支出合計</small><strong className="private-amount">{amount(totals.expense)}</strong><span>今月</span></div></div><div className="category-list">{categoryTotals.map((item) => <button key={item.name} onClick={() => { setQuery(item.name); selectTab("transactions"); }}><i style={{ background: item.color }}></i><span><b>{item.name}</b><small>{item.percent}%</small></span><strong className="private-amount">{amount(item.value)}</strong></button>)}</div></div> : <EmptyState text="支出を登録すると、カテゴリ別の内訳が表示されます。" label="支出を追加" action={() => { setType("expense"); setModal("transaction"); }} />}
+                  </article>
+                  <CashflowPanel sixMonths={sixMonths} chartMax={chartMax} monthIndex={monthIndex} income={totals.income} expense={totals.expense} amount={amount} />
+                </section>
+                <section className="overview-shortcuts">
+                  <button onClick={() => selectTab("transactions")}><span>↕</span><b>取引を確認</b><small>{monthTransactions.length}件の記録</small></button>
+                  <button onClick={() => selectTab("subscriptions")}><span>↻</span><b>サブスクを管理</b><small>月額 {amount(subscriptionTotal)}</small></button>
+                  <button onClick={() => selectTab("budget")}><span>◎</span><b>予算を確認</b><small>{budgets.length}カテゴリ設定済み</small></button>
+                  <button onClick={() => selectTab("settings")}><span>⚙</span><b>自分好みに設定</b><small>表示・通知・家計設定</small></button>
+                </section>
+              </>}
 
-          <section className="kpi-grid" aria-label="今月の概要">
-            <article className="kpi-card balance-card"><div className="card-heading"><span>今月の収支</span><b className="trend positive">{monthTransactions.length}件</b></div><strong className="kpi-value">{yen.format(totals.income - totals.expense)}</strong><p>入力データからリアルタイム集計</p><span className="balance-orbit"></span></article>
-            <article className="kpi-card"><div className="card-heading"><span>収入</span><i className="metric-icon income-icon">↙</i></div><strong className="kpi-value">{yen.format(totals.income)}</strong><p><b className="green">{monthTransactions.filter((item) => item.kind === "income").length}件</b> の収入</p></article>
-            <article className="kpi-card"><div className="card-heading"><span>支出</span><i className="metric-icon expense-icon">↗</i></div><strong className="kpi-value">{yen.format(totals.expense)}</strong><p><b className="coral">{monthTransactions.filter((item) => item.kind === "expense").length}件</b> の支出</p></article>
-            <article className="kpi-card"><div className="card-heading"><span>平均支出</span><i className="metric-icon budget-icon">◔</i></div><strong className="kpi-value">{yen.format(monthTransactions.filter((item) => item.kind === "expense").length ? Math.round(totals.expense / monthTransactions.filter((item) => item.kind === "expense").length) : 0)}</strong><p>支出1件あたり</p></article>
-          </section>
+              {active === "transactions" && <>
+                <PageHeading eyebrow="TRANSACTIONS" title="取引" copy="収入と支出を月ごとに確認・追加できます。"><MonthSwitcher year={year} monthIndex={monthIndex} setMonthIndex={setMonthIndex} /></PageHeading>
+                <article className="panel transactions-panel"><PanelTitle eyebrow="MONTHLY RECORDS" title={`${monthIndex + 1}月の取引`} addLabel="取引を追加" onAdd={() => setModal("transaction")} />
+                  {filteredTransactions.length ? <div className="transaction-list">{filteredTransactions.map((item) => <div className="transaction" key={item.id}><span className="transaction-mark" style={{ background: `${categoryColors[item.category] ?? categoryColors.その他}2e` }}>{item.category.slice(0, 1)}</span><span className="transaction-info"><strong>{item.title}</strong><small>{item.note || item.category} · {formatDate(item.occurredOn)}</small></span><span className="transaction-category">{item.category}</span><strong className={`${item.kind} private-amount`}>{item.kind === "income" ? "+" : "−"}{settings.hideAmounts ? "••••" : yen.format(item.amountMinor).replace("￥", "¥")}</strong><button className="delete-transaction" aria-label={`${item.title}を削除`} onClick={() => void removeTransaction(item)}>×</button></div>)}</div> : <EmptyState text={query ? "検索条件に一致する取引がありません。" : "まだ取引がありません。"} label="取引を追加" action={() => setModal("transaction")} />}
+                </article>
+              </>}
 
-          <section className="dashboard-grid">
-            <article className="panel spending-panel"><div className="panel-header"><div><p className="eyebrow">SPENDING BREAKDOWN</p><h2>カテゴリ別の支出</h2></div></div>
-              {categories.length ? <div className="spending-body"><div className="donut" style={{ background: donutBackground }} role="img" aria-label={`支出合計${yen.format(totals.expense)}`}><div><small>支出合計</small><strong>{yen.format(totals.expense)}</strong><span>今月</span></div></div><div className="category-list">{categories.map((item) => <button key={item.name} onClick={() => { setQuery(item.name); goTo("transactions"); }}><i style={{ background: item.color }}></i><span><b>{item.name}</b><small>{item.percent}%</small></span><strong>{yen.format(item.value)}</strong></button>)}</div></div> : <EmptyState text="支出を登録すると、カテゴリ別の内訳が表示されます。" action={() => setModalOpen(true)} />}
-            </article>
-            <article className="panel cashflow-panel"><div className="panel-header"><div><p className="eyebrow">6 MONTHS</p><h2>収支の推移</h2></div><div className="legend"><span><i className="income-dot"></i>収入</span><span><i className="expense-dot"></i>支出</span></div></div>
-              <div className="chart"><div className="grid-line g1"><span>{shortYen.format(chartMax)}</span></div><div className="grid-line g2"></div><div className="grid-line g3"></div><div className="grid-line g4"><span>0</span></div><div className="bars">{sixMonths.map((month) => <div className="bar-group" key={month.label}><div className="bar-pair"><i className="income-bar" style={{ height: `${month.income / chartMax * 100}%` }}></i><i className="expense-bar" style={{ height: `${month.expense / chartMax * 100}%` }}></i></div><span>{month.label}</span></div>)}</div></div><p className="chart-summary">{monthIndex + 1}月は収入{yen.format(totals.income)}、支出{yen.format(totals.expense)}です。</p>
-            </article>
-          </section>
+              {active === "subscriptions" && <>
+                <PageHeading eyebrow="SUBSCRIPTIONS" title="サブスク管理" copy="毎月の固定費と次回請求日をまとめて把握できます。"><div className="heading-stat"><small>月額合計</small><strong className="private-amount">{amount(subscriptionTotal)}</strong></div></PageHeading>
+                <article className="panel"><PanelTitle eyebrow="ACTIVE SERVICES" title="登録中のサービス" addLabel="サブスクを追加" onAdd={() => setModal("subscription")} />
+                  {subscriptions.length ? <div className="subscription-grid">{subscriptions.map((item) => <article className="subscription-card" key={item.id}><span className="service-icon">{item.name.slice(0, 1)}</span><div><small>{item.category}</small><h3>{item.name}</h3><p>毎月 {item.billingDay}日</p></div><strong className="private-amount">{amount(item.amountMinor)}</strong><button aria-label={`${item.name}を削除`} onClick={() => void removeItem("subscription", item.id, item.name)}>×</button></article>)}</div> : <EmptyState text="動画、音楽、クラウドなどの月額サービスを登録しましょう。" label="サブスクを追加" action={() => setModal("subscription")} />}
+                </article>
+              </>}
 
-          <section className="lower-grid"><article id="transactions" className="panel transactions-panel section-anchor"><div className="panel-header"><div><p className="eyebrow">RECENT ACTIVITY</p><h2>{monthIndex + 1}月の取引</h2></div><button className="filter-button" onClick={() => setModalOpen(true)}>＋ 追加</button></div>
-            {loading ? <div className="loading-state">取引を読み込んでいます…</div> : filteredTransactions.length ? <div className="transaction-list">{filteredTransactions.map((item) => <div className="transaction" key={item.id}><span className="transaction-mark" style={{ background: `${categoryColors[item.category] ?? categoryColors.その他}2e` }}>{item.category.slice(0, 1)}</span><span className="transaction-info"><strong>{item.title}</strong><small>{item.note || item.category} · {formatDate(item.occurredOn)}</small></span><span className="transaction-category">{item.category}</span><strong className={item.kind}>{item.kind === "income" ? "+" : "−"}{yen.format(item.amountMinor).replace("￥", "¥")}</strong><button className="delete-transaction" aria-label={`${item.title}を削除`} onClick={() => void deleteTransaction(item)}>×</button></div>)}</div> : <EmptyState text={query ? "検索条件に一致する取引がありません。" : "まだ取引がありません。最初の収入や支出を記録しましょう。"} action={() => setModalOpen(true)} />}
-          </article>
-            <aside className="side-stack"><article id="subscriptions" className="panel subscription-panel section-anchor"><div className="panel-header compact"><div><p className="eyebrow">SUBSCRIPTIONS</p><h2>次回の請求</h2></div></div><EmptyState text="サブスクリプションの登録機能は次のアップデートで追加します。" /></article><article id="budget" className="panel budget-panel section-anchor"><div className="panel-header compact"><div><p className="eyebrow">BUDGET WATCH</p><h2>予算アラート</h2></div></div><EmptyState text="予算を設定すると、使いすぎをここでお知らせします。" /></article></aside>
-          </section>
+              {active === "budget" && <>
+                <PageHeading eyebrow="BUDGET & REPORT" title="予算・レポート" copy="カテゴリごとの上限と、今月の利用状況を確認できます。"><MonthSwitcher year={year} monthIndex={monthIndex} setMonthIndex={setMonthIndex} /></PageHeading>
+                <section className="budget-layout">
+                  <article className="panel"><PanelTitle eyebrow="MONTHLY LIMITS" title="カテゴリ別予算" addLabel="予算を追加" onAdd={() => setModal("budget")} />
+                    {budgets.length ? <div className="budget-list">{budgets.map((item) => { const spent = categoryTotals.find((entry) => entry.name === item.category)?.value ?? 0; const progress = Math.min(100, Math.round(spent / item.limitMinor * 100)); return <article className={`budget-card ${progress >= settings.budgetAlertPercent ? "warning" : ""}`} key={item.id}><div><span style={{ background: categoryColors[item.category] ?? categoryColors.その他 }}>{item.category.slice(0, 1)}</span><div><h3>{item.category}</h3><p><b className="private-amount">{amount(spent)}</b> / <span className="private-amount">{amount(item.limitMinor)}</span></p></div><strong>{progress}%</strong><button aria-label={`${item.category}予算を削除`} onClick={() => void removeItem("budget", item.id, `${item.category}予算`)}>×</button></div><div className="budget-progress"><i style={{ width: `${progress}%` }}></i></div></article>; })}</div> : <EmptyState text="カテゴリ別の予算を設定すると、使いすぎを確認できます。" label="予算を追加" action={() => setModal("budget")} />}
+                  </article>
+                  <CashflowPanel sixMonths={sixMonths} chartMax={chartMax} monthIndex={monthIndex} income={totals.income} expense={totals.expense} amount={amount} />
+                </section>
+              </>}
+
+              {active === "settings" && <>
+                <PageHeading eyebrow="PERSONAL SETTINGS" title="個人設定" copy="LifeLedgerを、あなたの家計管理スタイルに合わせます。" />
+                <form className="settings-form" onSubmit={saveSettings}>
+                  <SettingsSection icon="☺" title="プロフィール" copy="画面に表示するあなたの名前">
+                    <label className="setting-field"><span>表示名<small>サイドバーとホームに表示します</small></span><input value={settings.displayName} maxLength={60} placeholder="例：さくら" onChange={(event) => setSettings((current) => ({ ...current, displayName: event.target.value }))} /></label>
+                  </SettingsSection>
+                  <SettingsSection icon="◐" title="表示とデザイン" copy="色、テーマ、情報量を調整">
+                    <label className="setting-field"><span>テーマ<small>端末設定に合わせることもできます</small></span><select value={settings.theme} onChange={(event) => setSettings((current) => ({ ...current, theme: event.target.value as Settings["theme"] }))}><option value="system">端末に合わせる</option><option value="light">ライト</option><option value="dark">ダーク</option></select></label>
+                    <div className="setting-field"><span>アクセントカラー<small>ボタンや強調表示の色</small></span><div className="accent-picker">{(["forest", "coral", "amber", "blue"] as const).map((color) => <button type="button" key={color} className={`${color} ${settings.accent === color ? "active" : ""}`} aria-label={color} aria-pressed={settings.accent === color} onClick={() => setSettings((current) => ({ ...current, accent: color }))}></button>)}</div></div>
+                    <Toggle label="コンパクト表示" copy="カードや一覧の余白を小さくします" checked={settings.compactMode} onChange={(value) => setSettings((current) => ({ ...current, compactMode: value }))} />
+                    <Toggle label="金額を隠す" copy="人前で画面を開くときに金額を伏せます" checked={settings.hideAmounts} onChange={(value) => setSettings((current) => ({ ...current, hideAmounts: value }))} />
+                  </SettingsSection>
+                  <SettingsSection icon="¥" title="家計のルール" copy="集計方法と初期値を設定">
+                    <label className="setting-field"><span>月の開始日<small>1日〜28日から選択</small></span><input type="number" min="1" max="28" value={settings.monthStartDay} onChange={(event) => setSettings((current) => ({ ...current, monthStartDay: Number(event.target.value) }))} /></label>
+                    <label className="setting-field"><span>追加時の初期項目<small>よく入力する種類を先に表示</small></span><select value={settings.defaultKind} onChange={(event) => setSettings((current) => ({ ...current, defaultKind: event.target.value as Settings["defaultKind"] }))}><option value="expense">支出</option><option value="income">収入</option></select></label>
+                    <label className="setting-field"><span>起動時のタブ<small>アプリを開いたときの最初の画面</small></span><select value={settings.defaultTab} onChange={(event) => setSettings((current) => ({ ...current, defaultTab: event.target.value as Settings["defaultTab"] }))}>{navItems.filter((item) => item.id !== "settings").map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+                  </SettingsSection>
+                  <SettingsSection icon="♢" title="通知とお知らせ" copy="必要なタイミングだけお知らせ">
+                    <Toggle label="予算アラート" copy="設定割合を超えたカテゴリを強調します" checked={settings.budgetAlerts} onChange={(value) => setSettings((current) => ({ ...current, budgetAlerts: value }))} />
+                    {settings.budgetAlerts && <label className="setting-field"><span>アラート基準<small>50〜100%で設定</small></span><div className="range-field"><input type="range" min="50" max="100" step="5" value={settings.budgetAlertPercent} onChange={(event) => setSettings((current) => ({ ...current, budgetAlertPercent: Number(event.target.value) }))} /><b>{settings.budgetAlertPercent}%</b></div></label>}
+                    <Toggle label="請求リマインダー" copy="サブスクの請求予定を知らせます" checked={settings.billReminders} onChange={(value) => setSettings((current) => ({ ...current, billReminders: value }))} />
+                    <Toggle label="週間サマリー" copy="1週間の収支をまとめて確認します" checked={settings.weeklySummary} onChange={(value) => setSettings((current) => ({ ...current, weeklySummary: value }))} />
+                  </SettingsSection>
+                  <div className="settings-save"><p>設定はCloudflare D1へ安全に保存されます。</p><button className="save-button" disabled={saving} type="submit">{saving ? "保存中…" : "設定を保存"}</button></div>
+                </form>
+              </>}
+            </div>
+          )}
         </div>
       </section>
 
-      <nav className="mobile-nav"><button className={active === "overview" ? "active" : ""} onClick={() => goTo("overview")}><span>⌂</span>ホーム</button><button className={active === "transactions" ? "active" : ""} onClick={() => goTo("transactions")}><span>↕</span>取引</button><button className="mobile-add" onClick={() => setModalOpen(true)}>＋</button><button onClick={() => goTo("subscriptions")}><span>↻</span>サブスク</button><button onClick={() => goTo("budget")}><span>◎</span>予算</button></nav>
+      <nav className="mobile-nav" role="tablist" aria-label="機能タブ">{navItems.map((item) => <button key={item.id} role="tab" aria-selected={active === item.id} className={active === item.id ? "active" : ""} onClick={() => selectTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}</nav>
+      {active !== "settings" && <button className="mobile-context-add" aria-label={topAddLabel} onClick={() => openAdd()}>＋</button>}
 
-      {modalOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModalOpen(false); }}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button className="modal-close" aria-label="閉じる" onClick={() => setModalOpen(false)}>×</button><p className="eyebrow">QUICK ENTRY</p><h2 id="modal-title">新しい取引を記録</h2><p>入力した内容は保存され、すべての集計へ反映されます。</p>
-        <div className="type-switch"><button className={type === "expense" ? "active" : ""} onClick={() => setType("expense")}>支出</button><button className={type === "income" ? "active" : ""} onClick={() => setType("income")}>収入</button></div>
-        <form onSubmit={addTransaction}><label>内容<input name="title" autoFocus required maxLength={80} placeholder="例：スーパーで買い物" /></label><label>金額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" placeholder="0" /></div></label><div className="form-grid"><label>日付<input name="occurredOn" required type="date" defaultValue="2026-08-06" /></label><label>カテゴリ<select name="category" defaultValue={type === "income" ? "収入" : "食費"}>{type === "income" && <option>収入</option>}<option>食費</option><option>住まい</option><option>暮らし</option><option>交通</option><option>交際費</option><option>医療</option><option>その他</option></select></label></div><label>メモ（任意）<input name="note" maxLength={160} placeholder="補足を入力" /></label>{error && <div className="form-error" role="alert">{error}</div>}<div className="form-actions"><button type="button" onClick={() => setModalOpen(false)}>キャンセル</button><button className="save-button" disabled={saving} type="submit">{saving ? "保存中…" : "記録する →"}</button></div></form>
+      {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button className="modal-close" aria-label="閉じる" onClick={() => setModal(null)}>×</button>
+        {modal === "transaction" && <><p className="eyebrow">QUICK ENTRY</p><h2 id="modal-title">新しい取引を記録</h2><p>保存すると、ホームとレポートへすぐ反映されます。</p><div className="type-switch"><button className={type === "expense" ? "active" : ""} onClick={() => setType("expense")}>支出</button><button className={type === "income" ? "active" : ""} onClick={() => setType("income")}>収入</button></div><form onSubmit={addTransaction}><label>内容<input name="title" autoFocus required maxLength={80} placeholder="例：スーパーで買い物" /></label><label>金額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" placeholder="0" /></div></label><div className="form-grid"><label>日付<input name="occurredOn" required type="date" defaultValue={now.toISOString().slice(0, 10)} /></label><label>カテゴリ<select name="category" defaultValue={type === "income" ? "収入" : "食費"}>{type === "income" && <option>収入</option>}{categories.map((category) => <option key={category}>{category}</option>)}</select></label></div><label>メモ（任意）<input name="note" maxLength={160} placeholder="補足を入力" /></label><ModalActions saving={saving} close={() => setModal(null)} error={error} /></form></>}
+        {modal === "subscription" && <><p className="eyebrow">SUBSCRIPTION</p><h2 id="modal-title">サブスクを追加</h2><p>月額サービスと毎月の請求日を登録します。</p><form onSubmit={addSubscription}><label>サービス名<input name="name" autoFocus required maxLength={80} placeholder="例：動画配信サービス" /></label><label>月額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" placeholder="0" /></div></label><div className="form-grid"><label>請求日<input name="billingDay" required type="number" min="1" max="31" defaultValue="1" /></label><label>カテゴリ<select name="category" defaultValue="暮らし">{categories.map((category) => <option key={category}>{category}</option>)}</select></label></div><ModalActions saving={saving} close={() => setModal(null)} error={error} /></form></>}
+        {modal === "budget" && <><p className="eyebrow">MONTHLY BUDGET</p><h2 id="modal-title">カテゴリ予算を設定</h2><p>同じカテゴリを選ぶと、現在の予算を更新します。</p><form onSubmit={addBudget}><label>カテゴリ<select name="category" autoFocus defaultValue="食費">{categories.map((category) => <option key={category}>{category}</option>)}</select></label><label>月間上限<div className="amount-input"><span>¥</span><input name="limit" required type="number" min="1" max="999999999" placeholder="0" /></div></label><ModalActions saving={saving} close={() => setModal(null)} error={error} /></form></>}
       </section></div>}
       {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}
     </main>
   );
 }
 
-function EmptyState({ text, action }: { text: string; action?: () => void }) {
-  return <div className="empty-state"><span>＋</span><p>{text}</p>{action && <button onClick={action}>取引を追加</button>}</div>;
+function PageHeading({ eyebrow, title, copy, children }: { eyebrow: string; title: string; copy: string; children?: React.ReactNode }) {
+  return <section className="intro tab-heading"><div><p className="eyebrow">{eyebrow}</p><h1>{title}</h1><p className="intro-copy">{copy}</p></div>{children}</section>;
+}
+
+function MonthSwitcher({ year, monthIndex, setMonthIndex }: { year: number; monthIndex: number; setMonthIndex: React.Dispatch<React.SetStateAction<number>> }) {
+  return <div className="month-switcher"><button aria-label="前の月" onClick={() => setMonthIndex((index) => Math.max(0, index - 1))}>‹</button><strong>{year}年 {monthIndex + 1}月</strong><button aria-label="次の月" onClick={() => setMonthIndex((index) => Math.min(11, index + 1))}>›</button></div>;
+}
+
+function PanelTitle({ eyebrow, title, addLabel, onAdd }: { eyebrow: string; title: string; addLabel: string; onAdd: () => void }) {
+  return <div className="panel-header"><div><p className="eyebrow">{eyebrow}</p><h2>{title}</h2></div><button className="panel-add" aria-label={addLabel} onClick={onAdd}><span>＋</span>{addLabel}</button></div>;
+}
+
+function CashflowPanel({ sixMonths, chartMax, monthIndex, income, expense, amount }: { sixMonths: { label: string; income: number; expense: number }[]; chartMax: number; monthIndex: number; income: number; expense: number; amount: (value: number) => string }) {
+  return <article className="panel cashflow-panel"><div className="panel-header"><div><p className="eyebrow">6 MONTHS</p><h2>収支の推移</h2></div><div className="legend"><span><i className="income-dot"></i>収入</span><span><i className="expense-dot"></i>支出</span></div></div><div className="chart"><div className="grid-line g1"><span>{shortYen.format(chartMax)}</span></div><div className="grid-line g2"></div><div className="grid-line g3"></div><div className="grid-line g4"><span>0</span></div><div className="bars">{sixMonths.map((month) => <div className="bar-group" key={month.label}><div className="bar-pair"><i className="income-bar" style={{ height: `${month.income / chartMax * 100}%` }}></i><i className="expense-bar" style={{ height: `${month.expense / chartMax * 100}%` }}></i></div><span>{month.label}</span></div>)}</div></div><p className="chart-summary">{monthIndex + 1}月は収入<span className="private-amount">{amount(income)}</span>、支出<span className="private-amount">{amount(expense)}</span>です。</p></article>;
+}
+
+function SettingsSection({ icon, title, copy, children }: { icon: string; title: string; copy: string; children: React.ReactNode }) {
+  return <section className="settings-section"><header><span>{icon}</span><div><h2>{title}</h2><p>{copy}</p></div></header><div className="settings-fields">{children}</div></section>;
+}
+
+function Toggle({ label, copy, checked, onChange }: { label: string; copy: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return <label className="setting-field toggle-row"><span>{label}<small>{copy}</small></span><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} /><i aria-hidden="true"></i></label>;
+}
+
+function ModalActions({ saving, close, error }: { saving: boolean; close: () => void; error: string }) {
+  return <>{error && <div className="form-error" role="alert">{error}</div>}<div className="form-actions"><button type="button" onClick={close}>キャンセル</button><button className="save-button" disabled={saving} type="submit">{saving ? "保存中…" : "保存する →"}</button></div></>;
+}
+
+function EmptyState({ text, label, action }: { text: string; label: string; action: () => void }) {
+  return <div className="empty-state"><span>＋</span><p>{text}</p><button onClick={action}>{label}</button></div>;
 }

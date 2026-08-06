@@ -15,6 +15,13 @@
       "when": 1785992924345,
       "tag": "0001_empty_the_liberteens",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1786002833301,
+      "tag": "0002_curly_queen_noir",
+      "breakpoints": true
     }
   ]
 }
