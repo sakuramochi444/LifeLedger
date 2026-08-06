@@ -25,6 +25,18 @@ function formatDate(value: string) {
   return `${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
+async function fetchTransactions() {
+  const response = await fetch("/api/transactions", { cache: "no-store" });
+  const body = await response.json() as {
+    transactions?: Transaction[];
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(body.error || "取引を読み込めませんでした。");
+  }
+  return body.transactions ?? [];
+}
+
 export default function Home() {
   const [active, setActive] = useState("overview");
   const [monthIndex, setMonthIndex] = useState(7);
@@ -46,10 +58,7 @@ export default function Home() {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/transactions", { cache: "no-store" });
-      const body = await response.json() as { transactions?: Transaction[]; error?: string };
-      if (!response.ok) throw new Error(body.error || "取引を読み込めませんでした。");
-      setTransactions(body.transactions ?? []);
+      setTransactions(await fetchTransactions());
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "取引を読み込めませんでした。");
     } finally {
@@ -57,7 +66,29 @@ export default function Home() {
     }
   };
 
-  useEffect(() => { void loadTransactions(); }, []);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchTransactions()
+      .then((rows) => {
+        if (!cancelled) setTransactions(rows);
+      })
+      .catch((cause) => {
+        if (!cancelled) {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "取引を読み込めませんでした。",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const selectedMonth = `${monthIndex + 1}`.padStart(2, "0");
   const monthTransactions = useMemo(() => transactions.filter((item) => item.occurredOn.startsWith(`2026-${selectedMonth}`)), [transactions, selectedMonth]);

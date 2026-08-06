@@ -1,0 +1,38 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "lifeledger",
+  "main": "dist/server/index.js",
+  "compatibility_date": "2026-05-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "no_bundle": true,
+
+  "assets": {
+    "directory": "dist/client",
+    "binding": "ASSETS"
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "lifeledger-db",
+      "database_id": "67bda652-ebbd-4d0a-8d8c-6563ac0e48c7",
+      "migrations_dir": "drizzle"
+    }
+  ],
+
+  "observability": {
+    "enabled": true
+  },
+
+  "rules": [
+    {
+      "type": "ESModule",
+      "globs": ["**/*.js", "**/*.mjs"]
+    }
+  ],
+
+  "vars": {
+    "TEAM_DOMAIN": "https://sakuramochi444.cloudflareaccess.com",
+    "POLICY_AUD": "ddf4eacd92bcb0d4643bdb6cf630ba49be57ec2c52b09825a4b209d248d6a7b0"
+  }
+}

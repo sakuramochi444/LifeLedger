@@ -1,0 +1,28 @@
+{
+  "name": "LifeLedger \u2014 \u66ae\u3089\u3057\u306e\u304a\u91d1\u3092\u3001\u3072\u3068\u76ee\u3067\u3002",
+  "short_name": "LifeLedger",
+  "description": "\u53ce\u5165\u30fb\u652f\u51fa\u3092\u8a18\u9332\u3057\u3001\u6708\u6b21\u306e\u53ce\u652f\u3084\u30ab\u30c6\u30b4\u30ea\u5225\u5185\u8a33\u3092\u78ba\u8a8d\u3067\u304d\u308b\u5bb6\u8a08\u7ba1\u7406\u30a2\u30d7\u30ea\u3002",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f5f1e9",
+  "theme_color": "#143f39",
+  "lang": "ja",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
