@@ -58,11 +58,25 @@ test("各項目を既存値から編集し、定期支出を固定費へ含め�
   await expect(page.getByLabel("月間上限")).toHaveValue("50000");
 });
 
-test("設定画面に端末単位のプッシュ通知設定を表示する", async ({ page }) => {
-  await page.getByRole("tab").filter({ hasText: "設定" }).first().click();
+test("右上の設定ボタンから個人設定をポップアップ表示する", async ({ page }) => {
+  await expect(page.getByRole("tab", { name: /設定/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "個人設定を開く" }).click();
+  await expect(page.getByRole("dialog", { name: "個人設定" })).toBeVisible();
   const control = page.locator(".push-control");
   await expect(control).toContainText("プッシュ通知");
   await expect(control).toContainText(/有効|無効/);
+});
+
+test("学生向け利用スタイルと収支カテゴリを選択できる", async ({ page }) => {
+  await page.getByRole("button", { name: "個人設定を開く" }).click();
+  await page.getByLabel("利用スタイル").selectOption("student");
+  await expect(page.getByText("学生向けカテゴリを利用できます")).toBeVisible();
+  await expect(page.getByText(/学費・教材・サークル/)).toBeVisible();
+  await page.getByRole("button", { name: "設定を閉じる" }).click();
+  await page.getByRole("button", { name: "収入を追加" }).click();
+  await expect(page.getByLabel("カテゴリ")).toContainText("アルバイト");
+  await expect(page.getByLabel("カテゴリ")).toContainText("仕送り");
+  await expect(page.getByLabel("カテゴリ")).toContainText("奨学金");
 });
 
 test("スマホ幅で横にはみ出さず、入力時の自動ズーム対策を維持する", async ({ page }, testInfo) => {

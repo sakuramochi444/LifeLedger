@@ -81,3 +81,22 @@ test("全家計項目をユーザー単位で編集し、定期支出を固定�
   assert.match(page, /const fixedCostTotal = subscriptionTotal \+ recurringExpenseMonthlyTotal/);
   assert.match(page, /item\.amountMinor \* 52 \/ 12/);
 });
+
+test("設定を右上のダイアログへ集約し学生向け設定を永続化する", async () => {
+  const [page, schema, migration, api] = await Promise.all([
+    source("app/page.tsx"),
+    source("db/schema.ts"),
+    source("drizzle/0005_supreme_sebastian_shaw.sql"),
+    source("app/api/app-data/route.ts"),
+  ]);
+  assert.doesNotMatch(page, /id: "settings"/);
+  assert.match(page, /aria-label="個人設定を開く"/);
+  assert.match(page, /role="dialog"[^>]+aria-labelledby="settings-title"/);
+  assert.match(page, /学費/);
+  assert.match(page, /アルバイト/);
+  assert.match(page, /仕送り/);
+  assert.match(page, /奨学金/);
+  assert.match(schema, /lifeStage: text\("life_stage"/);
+  assert.match(migration, /ADD `life_stage` text DEFAULT 'general' NOT NULL/);
+  assert.match(api, /lifeStage/);
+});

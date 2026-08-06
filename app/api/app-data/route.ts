@@ -5,6 +5,7 @@ import { getAccessUser } from "../../cloudflare-access";
 
 const DEFAULT_SETTINGS = {
   displayName: "",
+  lifeStage: "general" as const,
   theme: "system" as const,
   accent: "forest" as const,
   compactMode: false,
@@ -55,6 +56,7 @@ export async function GET(request: Request) {
       recurringTransactions: recurringRows,
       settings: saved ? {
         displayName: saved.displayName,
+        lifeStage: saved.lifeStage,
         theme: saved.theme,
         accent: saved.accent,
         compactMode: saved.compactMode,
@@ -203,10 +205,12 @@ export async function POST(request: Request) {
     if (resource === "settings") {
       const themes = ["system", "light", "dark"] as const;
       const accents = ["forest", "coral", "amber", "blue"] as const;
+      const lifeStages = ["general", "student", "working", "family"] as const;
       const kinds = ["expense", "income"] as const;
       const tabs = ["overview", "transactions", "subscriptions", "budget", "reports"] as const;
       const theme = themes.includes(payload.theme as typeof themes[number]) ? payload.theme as typeof themes[number] : "system";
       const accent = accents.includes(payload.accent as typeof accents[number]) ? payload.accent as typeof accents[number] : "forest";
+      const lifeStage = lifeStages.includes(payload.lifeStage as typeof lifeStages[number]) ? payload.lifeStage as typeof lifeStages[number] : "general";
       const defaultKind = kinds.includes(payload.defaultKind as typeof kinds[number]) ? payload.defaultKind as typeof kinds[number] : "expense";
       const defaultTab = tabs.includes(payload.defaultTab as typeof tabs[number]) ? payload.defaultTab as typeof tabs[number] : "overview";
       const monthStartDay = Math.min(28, Math.max(1, Math.round(Number(payload.monthStartDay) || 1)));
@@ -214,6 +218,7 @@ export async function POST(request: Request) {
       const row = {
         userId: auth.userId,
         displayName: String(payload.displayName ?? "").trim().slice(0, 60),
+        lifeStage,
         theme,
         accent,
         compactMode: Boolean(payload.compactMode),

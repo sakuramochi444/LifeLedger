@@ -1,0 +1,1 @@
+ALTER TABLE `user_settings` ADD `life_stage` text DEFAULT 'general' NOT NULL;

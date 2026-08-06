@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import PushNotificationControl from "./push-notification-control";
 
-type Tab = "overview" | "transactions" | "subscriptions" | "budget" | "reports" | "settings";
+type Tab = "overview" | "transactions" | "subscriptions" | "budget" | "reports";
 type ModalKind = "transaction" | "subscription" | "budget" | "account" | "recurring" | null;
 type Transaction = { id: string; title: string; note: string; category: string; occurredOn: string; amountMinor: number; kind: "income" | "expense"; accountId: string | null; recurringId: string | null; createdAt: string };
 type Subscription = { id: string; name: string; amountMinor: number; billingDay: number; category: string; isActive: boolean; createdAt: string };
@@ -18,13 +18,14 @@ type EditTarget =
   | { kind: "recurring"; item: RecurringTransaction };
 type Settings = {
   displayName: string;
+  lifeStage: "general" | "student" | "working" | "family";
   theme: "system" | "light" | "dark";
   accent: "forest" | "coral" | "amber" | "blue";
   compactMode: boolean;
   hideAmounts: boolean;
   monthStartDay: number;
   defaultKind: "expense" | "income";
-  defaultTab: Exclude<Tab, "settings">;
+  defaultTab: Tab;
   budgetAlerts: boolean;
   budgetAlertPercent: number;
   billReminders: boolean;
@@ -32,14 +33,17 @@ type Settings = {
 };
 
 const defaultSettings: Settings = {
-  displayName: "", theme: "system", accent: "forest", compactMode: false, hideAmounts: false,
+  displayName: "", lifeStage: "general", theme: "system", accent: "forest", compactMode: false, hideAmounts: false,
   monthStartDay: 1, defaultKind: "expense", defaultTab: "overview", budgetAlerts: true,
   budgetAlertPercent: 80, billReminders: true, weeklySummary: false,
 };
-const categories = ["食費", "住まい", "暮らし", "交通", "交際費", "医療", "その他"];
+const expenseCategories = ["食費", "住まい", "暮らし", "交通", "交際費", "医療", "学費", "教材・研究", "サークル", "その他"];
+const incomeCategories = ["給与", "アルバイト", "仕送り", "奨学金", "その他収入"];
 const categoryColors: Record<string, string> = {
   住まい: "#ef684f", 食費: "#f1ad4b", 暮らし: "#1b4b44", 交通: "#6f91ae",
-  交際費: "#9a75a3", 医療: "#6aa18d", 収入: "#62a488", その他: "#d5cec1",
+  交際費: "#9a75a3", 医療: "#6aa18d", 学費: "#c98652", "教材・研究": "#538a82",
+  サークル: "#9673a5", 給与: "#62a488", アルバイト: "#3d9279", 仕送り: "#5a88aa",
+  奨学金: "#7a7fb2", その他収入: "#79a184", 収入: "#62a488", その他: "#d5cec1",
 };
 const accountTypeLabels: Record<Account["type"], string> = {
   cash: "現金", bank: "銀行口座", credit_card: "クレジットカード", e_money: "電子マネー",
@@ -50,7 +54,6 @@ const navItems: { id: Tab; icon: string; label: string }[] = [
   { id: "subscriptions", icon: "↻", label: "サブスク" },
   { id: "budget", icon: "◎", label: "予算" },
   { id: "reports", icon: "▤", label: "年間" },
-  { id: "settings", icon: "⚙", label: "設定" },
 ];
 const yen = new Intl.NumberFormat("ja-JP", { style: "currency", currency: "JPY", maximumFractionDigits: 0 });
 const shortYen = new Intl.NumberFormat("ja-JP", { notation: "compact", maximumFractionDigits: 1 });
@@ -77,6 +80,7 @@ export default function Home() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [recurringTransactions, setRecurringTransactions] = useState<RecurringTransaction[]>([]);
   const [settings, setSettings] = useState<Settings>(defaultSettings);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [modal, setModal] = useState<ModalKind>(null);
   const [editing, setEditing] = useState<EditTarget | null>(null);
   const [type, setType] = useState<"expense" | "income">("expense");
@@ -310,7 +314,7 @@ export default function Home() {
     setSaving(true); setError("");
     try {
       const body = await fetch("/api/app-data", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "settings", ...settings }) }).then((response) => readJson<{ settings: Settings }>(response));
-      setSettings(body.settings); showToast("個人設定を保存しました");
+      setSettings(body.settings); setSettingsOpen(false); showToast("個人設定を保存しました");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "設定を保存できませんでした。"); }
     finally { setSaving(false); }
   };
@@ -343,7 +347,7 @@ export default function Home() {
           {navItems.map((item) => <button key={item.id} role="tab" aria-selected={active === item.id} className={active === item.id ? "active" : ""} onClick={() => selectTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}
         </nav>
         <div className="sidebar-card"><span className="card-doodle">✦</span><p>今月の記録</p><strong>{monthTransactions.length}件</strong><small>こまめな記録が、<br />未来の余白をつくります。</small></div>
-        <button className="profile profile-button" type="button" onClick={() => selectTab("settings")}><span className="avatar">{settings.displayName.slice(0, 1) || "L"}</span><span><strong>{settings.displayName || "LifeLedger"}</strong><small>個人設定を開く</small></span><b>›</b></button>
+        <div className="profile"><span className="avatar">{settings.displayName.slice(0, 1) || "L"}</span><span><strong>{settings.displayName || "LifeLedger"}</strong><small>{settings.lifeStage === "student" ? "学生モード" : "家計を自分らしく管理"}</small></span></div>
       </aside>
 
       <section className="workspace">
@@ -351,8 +355,8 @@ export default function Home() {
           <div className="mobile-brand"><span className="brand-symbol"><i></i><i></i><i></i></span>LifeLedger</div>
           {active === "transactions" ? <label className="search"><span>⌕</span><input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="取引を検索" placeholder="取引を検索..." /></label> : <div className="current-tab"><span>{navItems.find((item) => item.id === active)?.icon}</span>{navItems.find((item) => item.id === active)?.label}</div>}
           <div className="top-actions">
-            {active !== "settings" && <button className="add-button" onClick={() => openAdd()}><span>＋</span>{topAddLabel}</button>}
-            <button className="settings-shortcut" type="button" aria-label="個人設定" onClick={() => selectTab("settings")}>⚙</button>
+            <button className="add-button" onClick={() => openAdd()}><span>＋</span>{topAddLabel}</button>
+            <button className="settings-shortcut" type="button" aria-label="個人設定を開く" aria-haspopup="dialog" onClick={() => { setError(""); setSettingsOpen(true); }}>⚙</button>
           </div>
         </header>
 
@@ -435,47 +439,49 @@ export default function Home() {
                 </section>
               </>}
 
-              {active === "settings" && <>
-                <PageHeading eyebrow="PERSONAL SETTINGS" title="個人設定" copy="LifeLedgerを、あなたの家計管理スタイルに合わせます。" />
-                <form className="settings-form" onSubmit={saveSettings}>
-                  <SettingsSection icon="☺" title="プロフィール" copy="画面に表示するあなたの名前">
-                    <label className="setting-field"><span>表示名<small>サイドバーとホームに表示します</small></span><input value={settings.displayName} maxLength={60} placeholder="例：さくら" onChange={(event) => setSettings((current) => ({ ...current, displayName: event.target.value }))} /></label>
-                  </SettingsSection>
-                  <SettingsSection icon="◐" title="表示とデザイン" copy="色、テーマ、情報量を調整">
-                    <label className="setting-field"><span>テーマ<small>端末設定に合わせることもできます</small></span><select value={settings.theme} onChange={(event) => setSettings((current) => ({ ...current, theme: event.target.value as Settings["theme"] }))}><option value="system">端末に合わせる</option><option value="light">ライト</option><option value="dark">ダーク</option></select></label>
-                    <div className="setting-field"><span>アクセントカラー<small>ボタンや強調表示の色</small></span><div className="accent-picker">{(["forest", "coral", "amber", "blue"] as const).map((color) => <button type="button" key={color} className={`${color} ${settings.accent === color ? "active" : ""}`} aria-label={color} aria-pressed={settings.accent === color} onClick={() => setSettings((current) => ({ ...current, accent: color }))}></button>)}</div></div>
-                    <Toggle label="コンパクト表示" copy="カードや一覧の余白を小さくします" checked={settings.compactMode} onChange={(value) => setSettings((current) => ({ ...current, compactMode: value }))} />
-                    <Toggle label="金額を隠す" copy="人前で画面を開くときに金額を伏せます" checked={settings.hideAmounts} onChange={(value) => setSettings((current) => ({ ...current, hideAmounts: value }))} />
-                  </SettingsSection>
-                  <SettingsSection icon="¥" title="家計のルール" copy="集計方法と初期値を設定">
-                    <label className="setting-field"><span>月の開始日<small>1日〜28日から選択</small></span><input type="number" min="1" max="28" value={settings.monthStartDay} onChange={(event) => setSettings((current) => ({ ...current, monthStartDay: Number(event.target.value) }))} /></label>
-                    <label className="setting-field"><span>追加時の初期項目<small>よく入力する種類を先に表示</small></span><select value={settings.defaultKind} onChange={(event) => setSettings((current) => ({ ...current, defaultKind: event.target.value as Settings["defaultKind"] }))}><option value="expense">支出</option><option value="income">収入</option></select></label>
-                    <label className="setting-field"><span>起動時のタブ<small>アプリを開いたときの最初の画面</small></span><select value={settings.defaultTab} onChange={(event) => setSettings((current) => ({ ...current, defaultTab: event.target.value as Settings["defaultTab"] }))}>{navItems.filter((item) => item.id !== "settings").map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-                  </SettingsSection>
-                  <SettingsSection icon="♢" title="通知とお知らせ" copy="必要なタイミングだけお知らせ">
-                    <PushNotificationControl />
-                    <Toggle label="予算アラート" copy="設定割合を超えたカテゴリを強調します" checked={settings.budgetAlerts} onChange={(value) => setSettings((current) => ({ ...current, budgetAlerts: value }))} />
-                    {settings.budgetAlerts && <label className="setting-field"><span>アラート基準<small>50〜100%で設定</small></span><div className="range-field"><input type="range" min="50" max="100" step="5" value={settings.budgetAlertPercent} onChange={(event) => setSettings((current) => ({ ...current, budgetAlertPercent: Number(event.target.value) }))} /><b>{settings.budgetAlertPercent}%</b></div></label>}
-                    <Toggle label="請求リマインダー" copy="サブスクの請求予定を知らせます" checked={settings.billReminders} onChange={(value) => setSettings((current) => ({ ...current, billReminders: value }))} />
-                    <Toggle label="週間サマリー" copy="1週間の収支をまとめて確認します" checked={settings.weeklySummary} onChange={(value) => setSettings((current) => ({ ...current, weeklySummary: value }))} />
-                  </SettingsSection>
-                  <div className="settings-save"><p>設定はCloudflare D1へ安全に保存されます。</p><button className="save-button" disabled={saving} type="submit">{saving ? "保存中…" : "設定を保存"}</button></div>
-                </form>
-              </>}
             </div>
           )}
         </div>
       </section>
 
       <nav className="mobile-nav" role="tablist" aria-label="機能タブ">{navItems.map((item) => <button key={item.id} role="tab" aria-selected={active === item.id} className={active === item.id ? "active" : ""} onClick={() => selectTab(item.id)}><span>{item.icon}</span>{item.label}</button>)}</nav>
-      {active !== "settings" && <button className="mobile-context-add" aria-label={topAddLabel} onClick={() => openAdd()}>＋</button>}
+      <button className="mobile-context-add" aria-label={topAddLabel} onClick={() => openAdd()}>＋</button>
+
+      {settingsOpen && <div className="modal-backdrop settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}><section className="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title"><button className="modal-close" type="button" aria-label="設定を閉じる" onClick={() => setSettingsOpen(false)}>×</button><header className="settings-modal-heading"><p className="eyebrow">PERSONAL SETTINGS</p><h2 id="settings-title">個人設定</h2><p>LifeLedgerを、あなたの暮らしと家計管理スタイルに合わせます。</p></header>
+        <form className="settings-form" onSubmit={saveSettings}>
+          <SettingsSection icon="☺" title="プロフィール" copy="あなたに合った項目と表示へ調整">
+            <label className="setting-field"><span>表示名<small>サイドバーとホームに表示します</small></span><input value={settings.displayName} maxLength={60} placeholder="例：さくら" onChange={(event) => setSettings((current) => ({ ...current, displayName: event.target.value }))} /></label>
+            <label className="setting-field"><span>利用スタイル<small>学生向け項目などを使いやすくします</small></span><select value={settings.lifeStage} onChange={(event) => setSettings((current) => ({ ...current, lifeStage: event.target.value as Settings["lifeStage"] }))}><option value="general">一般</option><option value="student">学生</option><option value="working">社会人</option><option value="family">家族・世帯</option></select></label>
+            {settings.lifeStage === "student" && <div className="student-preset"><span>学</span><div><strong>学生向けカテゴリを利用できます</strong><p>学費・教材・サークル、アルバイト・仕送り・奨学金を収支へ登録できます。</p></div><button type="button" onClick={() => setSettings((current) => ({ ...current, defaultKind: "expense", defaultTab: "overview", budgetAlerts: true, billReminders: true }))}>おすすめ設定</button></div>}
+          </SettingsSection>
+          <SettingsSection icon="◐" title="表示とデザイン" copy="色、テーマ、情報量を調整">
+            <label className="setting-field"><span>テーマ<small>端末設定に合わせることもできます</small></span><select value={settings.theme} onChange={(event) => setSettings((current) => ({ ...current, theme: event.target.value as Settings["theme"] }))}><option value="system">端末に合わせる</option><option value="light">ライト</option><option value="dark">ダーク</option></select></label>
+            <div className="setting-field"><span>アクセントカラー<small>ボタンや強調表示の色</small></span><div className="accent-picker">{(["forest", "coral", "amber", "blue"] as const).map((color) => <button type="button" key={color} className={`${color} ${settings.accent === color ? "active" : ""}`} aria-label={color} aria-pressed={settings.accent === color} onClick={() => setSettings((current) => ({ ...current, accent: color }))}></button>)}</div></div>
+            <Toggle label="コンパクト表示" copy="カードや一覧の余白を小さくします" checked={settings.compactMode} onChange={(value) => setSettings((current) => ({ ...current, compactMode: value }))} />
+            <Toggle label="金額を隠す" copy="人前で画面を開くときに金額を伏せます" checked={settings.hideAmounts} onChange={(value) => setSettings((current) => ({ ...current, hideAmounts: value }))} />
+          </SettingsSection>
+          <SettingsSection icon="¥" title="家計のルール" copy="集計方法と初期値を設定">
+            <label className="setting-field"><span>月の開始日<small>1日〜28日から選択</small></span><input type="number" min="1" max="28" value={settings.monthStartDay} onChange={(event) => setSettings((current) => ({ ...current, monthStartDay: Number(event.target.value) }))} /></label>
+            <label className="setting-field"><span>追加時の初期項目<small>よく入力する種類を先に表示</small></span><select value={settings.defaultKind} onChange={(event) => setSettings((current) => ({ ...current, defaultKind: event.target.value as Settings["defaultKind"] }))}><option value="expense">支出</option><option value="income">収入</option></select></label>
+            <label className="setting-field"><span>起動時のタブ<small>アプリを開いたときの最初の画面</small></span><select value={settings.defaultTab} onChange={(event) => setSettings((current) => ({ ...current, defaultTab: event.target.value as Settings["defaultTab"] }))}>{navItems.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+          </SettingsSection>
+          <SettingsSection icon="♢" title="通知とお知らせ" copy="必要なタイミングだけお知らせ">
+            <PushNotificationControl />
+            <Toggle label="予算アラート" copy="設定割合を超えたカテゴリを強調します" checked={settings.budgetAlerts} onChange={(value) => setSettings((current) => ({ ...current, budgetAlerts: value }))} />
+            {settings.budgetAlerts && <label className="setting-field"><span>アラート基準<small>50〜100%で設定</small></span><div className="range-field"><input type="range" min="50" max="100" step="5" value={settings.budgetAlertPercent} onChange={(event) => setSettings((current) => ({ ...current, budgetAlertPercent: Number(event.target.value) }))} /><b>{settings.budgetAlertPercent}%</b></div></label>}
+            <Toggle label="請求リマインダー" copy="サブスクの請求予定を知らせます" checked={settings.billReminders} onChange={(value) => setSettings((current) => ({ ...current, billReminders: value }))} />
+            <Toggle label="週間サマリー" copy="1週間の収支をまとめて確認します" checked={settings.weeklySummary} onChange={(value) => setSettings((current) => ({ ...current, weeklySummary: value }))} />
+          </SettingsSection>
+          <div className="settings-save"><p>設定はアカウントに保存されます。</p><button type="button" onClick={() => setSettingsOpen(false)}>キャンセル</button><button className="save-button" disabled={saving} type="submit">{saving ? "保存中…" : "設定を保存"}</button></div>
+        </form>
+      </section></div>}
 
       {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeModal(); }}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button className="modal-close" aria-label="閉じる" onClick={closeModal}>×</button>
-        {modal === "transaction" && <><p className="eyebrow">QUICK ENTRY</p><h2 id="modal-title">{editing?.kind === "transaction" ? "取引を編集" : "新しい取引を記録"}</h2><p>保存すると、ホームとレポートへすぐ反映されます。</p><div className="type-switch"><button type="button" className={type === "expense" ? "active" : ""} onClick={() => setType("expense")}>支出</button><button type="button" className={type === "income" ? "active" : ""} onClick={() => setType("income")}>収入</button></div><form onSubmit={addTransaction}><label>内容<input name="title" autoFocus required maxLength={80} placeholder="例：スーパーで買い物" defaultValue={editing?.kind === "transaction" ? editing.item.title : ""} /></label><label>金額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" placeholder="0" defaultValue={editing?.kind === "transaction" ? editing.item.amountMinor : undefined} /></div></label><div className="form-grid"><label>日付<input name="occurredOn" required type="date" defaultValue={editing?.kind === "transaction" ? editing.item.occurredOn : now.toISOString().slice(0, 10)} /></label><label>カテゴリ<select name="category" defaultValue={editing?.kind === "transaction" ? editing.item.category : type === "income" ? "収入" : "食費"}>{type === "income" && <option>収入</option>}{categories.map((category) => <option key={category}>{category}</option>)}</select></label></div><label>口座・カード<select name="accountId" defaultValue={editing?.kind === "transaction" ? editing.item.accountId ?? "" : ""}><option value="">未設定</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label><label>メモ（任意）<input name="note" maxLength={160} placeholder="補足を入力" defaultValue={editing?.kind === "transaction" ? editing.item.note : ""} /></label><ModalActions saving={saving} close={closeModal} error={error} /></form></>}
-        {modal === "subscription" && <><p className="eyebrow">SUBSCRIPTION</p><h2 id="modal-title">{editing?.kind === "subscription" ? "サブスクを編集" : "サブスクを追加"}</h2><p>月額サービスと毎月の請求日を登録します。</p><form onSubmit={addSubscription}><label>サービス名<input name="name" autoFocus required maxLength={80} placeholder="例：動画配信サービス" defaultValue={editing?.kind === "subscription" ? editing.item.name : ""} /></label><label>月額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" placeholder="0" defaultValue={editing?.kind === "subscription" ? editing.item.amountMinor : undefined} /></div></label><div className="form-grid"><label>請求日<input name="billingDay" required type="number" min="1" max="31" defaultValue={editing?.kind === "subscription" ? editing.item.billingDay : 1} /></label><label>カテゴリ<select name="category" defaultValue={editing?.kind === "subscription" ? editing.item.category : "暮らし"}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label></div><ModalActions saving={saving} close={closeModal} error={error} /></form></>}
-        {modal === "budget" && <><p className="eyebrow">MONTHLY BUDGET</p><h2 id="modal-title">{editing?.kind === "budget" ? "カテゴリ予算を編集" : "カテゴリ予算を設定"}</h2><p>カテゴリごとの月間上限を設定します。</p><form onSubmit={addBudget}><label>カテゴリ<select name="category" autoFocus defaultValue={editing?.kind === "budget" ? editing.item.category : "食費"}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label><label>月間上限<div className="amount-input"><span>¥</span><input name="limit" required type="number" min="1" max="999999999" placeholder="0" defaultValue={editing?.kind === "budget" ? editing.item.limitMinor : undefined} /></div></label><ModalActions saving={saving} close={closeModal} error={error} /></form></>}
+        {modal === "transaction" && <><p className="eyebrow">QUICK ENTRY</p><h2 id="modal-title">{editing?.kind === "transaction" ? "取引を編集" : "新しい取引を記録"}</h2><p>保存すると、ホームとレポートへすぐ反映されます。</p><div className="type-switch"><button type="button" className={type === "expense" ? "active" : ""} onClick={() => setType("expense")}>支出</button><button type="button" className={type === "income" ? "active" : ""} onClick={() => setType("income")}>収入</button></div><form onSubmit={addTransaction}><label>内容<input name="title" autoFocus required maxLength={80} placeholder="例：スーパーで買い物" defaultValue={editing?.kind === "transaction" ? editing.item.title : ""} /></label><label>金額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" placeholder="0" defaultValue={editing?.kind === "transaction" ? editing.item.amountMinor : undefined} /></div></label><div className="form-grid"><label>日付<input name="occurredOn" required type="date" defaultValue={editing?.kind === "transaction" ? editing.item.occurredOn : now.toISOString().slice(0, 10)} /></label><label>カテゴリ<select key={type} name="category" defaultValue={editing?.kind === "transaction" && (type === editing.item.kind) ? editing.item.category : type === "income" ? (settings.lifeStage === "student" ? "アルバイト" : "給与") : "食費"}>{(type === "income" ? incomeCategories : expenseCategories).map((category) => <option key={category}>{category}</option>)}</select></label></div><label>口座・カード<select name="accountId" defaultValue={editing?.kind === "transaction" ? editing.item.accountId ?? "" : ""}><option value="">未設定</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label><label>メモ（任意）<input name="note" maxLength={160} placeholder="補足を入力" defaultValue={editing?.kind === "transaction" ? editing.item.note : ""} /></label><ModalActions saving={saving} close={closeModal} error={error} /></form></>}
+        {modal === "subscription" && <><p className="eyebrow">SUBSCRIPTION</p><h2 id="modal-title">{editing?.kind === "subscription" ? "サブスクを編集" : "サブスクを追加"}</h2><p>月額サービスと毎月の請求日を登録します。</p><form onSubmit={addSubscription}><label>サービス名<input name="name" autoFocus required maxLength={80} placeholder="例：動画配信サービス" defaultValue={editing?.kind === "subscription" ? editing.item.name : ""} /></label><label>月額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" placeholder="0" defaultValue={editing?.kind === "subscription" ? editing.item.amountMinor : undefined} /></div></label><div className="form-grid"><label>請求日<input name="billingDay" required type="number" min="1" max="31" defaultValue={editing?.kind === "subscription" ? editing.item.billingDay : 1} /></label><label>カテゴリ<select name="category" defaultValue={editing?.kind === "subscription" ? editing.item.category : "暮らし"}>{expenseCategories.map((category) => <option key={category}>{category}</option>)}</select></label></div><ModalActions saving={saving} close={closeModal} error={error} /></form></>}
+        {modal === "budget" && <><p className="eyebrow">MONTHLY BUDGET</p><h2 id="modal-title">{editing?.kind === "budget" ? "カテゴリ予算を編集" : "カテゴリ予算を設定"}</h2><p>カテゴリごとの月間上限を設定します。</p><form onSubmit={addBudget}><label>カテゴリ<select name="category" autoFocus defaultValue={editing?.kind === "budget" ? editing.item.category : "食費"}>{expenseCategories.map((category) => <option key={category}>{category}</option>)}</select></label><label>月間上限<div className="amount-input"><span>¥</span><input name="limit" required type="number" min="1" max="999999999" placeholder="0" defaultValue={editing?.kind === "budget" ? editing.item.limitMinor : undefined} /></div></label><ModalActions saving={saving} close={closeModal} error={error} /></form></>}
         {modal === "account" && <><p className="eyebrow">ACCOUNTS & CARDS</p><h2 id="modal-title">{editing?.kind === "account" ? "口座・カードを編集" : "口座・カードを追加"}</h2><p>取引先を分けて、口座ごとの残高やカード利用額を確認できます。</p><form onSubmit={addAccount}><label>名前<input name="name" autoFocus required maxLength={80} placeholder="例：生活費口座" defaultValue={editing?.kind === "account" ? editing.item.name : ""} /></label><label>種類<select name="type" defaultValue={editing?.kind === "account" ? editing.item.type : "bank"}><option value="cash">現金</option><option value="bank">銀行口座</option><option value="credit_card">クレジットカード</option><option value="e_money">電子マネー</option></select></label><label>開始残高・利用額<div className="amount-input"><span>¥</span><input name="openingBalance" required type="number" min="0" max="999999999" defaultValue={editing?.kind === "account" ? editing.item.openingBalanceMinor : 0} /></div></label><fieldset className="card-details"><legend>クレジットカードの場合</legend><div className="form-grid"><label>締め日<input name="closingDay" type="number" min="1" max="31" defaultValue={editing?.kind === "account" ? editing.item.closingDay ?? 15 : 15} /></label><label>支払日<input name="billingDay" type="number" min="1" max="31" defaultValue={editing?.kind === "account" ? editing.item.billingDay ?? 10 : 10} /></label></div><label>引落口座<select name="paymentAccountId" defaultValue={editing?.kind === "account" ? editing.item.paymentAccountId ?? "" : ""}><option value="">未設定</option>{accounts.filter((account) => account.type === "bank").map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label></fieldset><ModalActions saving={saving} close={closeModal} error={error} /></form></>}
-        {modal === "recurring" && <><p className="eyebrow">AUTOMATION</p><h2 id="modal-title">{editing?.kind === "recurring" ? "定期取引を編集" : "定期取引を追加"}</h2><p>次回日を起点に、毎週または毎月、自動で取引を登録します。支出は固定費にも月額換算で反映されます。</p><div className="type-switch"><button type="button" className={type === "expense" ? "active" : ""} onClick={() => setType("expense")}>支出</button><button type="button" className={type === "income" ? "active" : ""} onClick={() => setType("income")}>収入</button></div><form onSubmit={addRecurring}><label>内容<input name="title" autoFocus required maxLength={80} placeholder="例：家賃" defaultValue={editing?.kind === "recurring" ? editing.item.title : ""} /></label><label>金額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" defaultValue={editing?.kind === "recurring" ? editing.item.amountMinor : undefined} /></div></label><div className="form-grid"><label>繰り返し<select name="frequency" defaultValue={editing?.kind === "recurring" ? editing.item.frequency : "monthly"}><option value="monthly">毎月</option><option value="weekly">毎週</option></select></label><label>次回登録日<input name="nextRunOn" required type="date" defaultValue={editing?.kind === "recurring" ? editing.item.nextRunOn : now.toISOString().slice(0, 10)} /></label></div><div className="form-grid"><label>カテゴリ<select name="category" defaultValue={editing?.kind === "recurring" ? editing.item.category : type === "income" ? "収入" : "住まい"}>{type === "income" && <option>収入</option>}{categories.map((category) => <option key={category}>{category}</option>)}</select></label><label>口座・カード<select name="accountId" defaultValue={editing?.kind === "recurring" ? editing.item.accountId ?? "" : ""}><option value="">未設定</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label></div><label>メモ（任意）<input name="note" maxLength={160} defaultValue={editing?.kind === "recurring" ? editing.item.note : ""} /></label><ModalActions saving={saving} close={closeModal} error={error} /></form></>}
+        {modal === "recurring" && <><p className="eyebrow">AUTOMATION</p><h2 id="modal-title">{editing?.kind === "recurring" ? "定期取引を編集" : "定期取引を追加"}</h2><p>次回日を起点に、毎週または毎月、自動で取引を登録します。支出は固定費にも月額換算で反映されます。</p><div className="type-switch"><button type="button" className={type === "expense" ? "active" : ""} onClick={() => setType("expense")}>支出</button><button type="button" className={type === "income" ? "active" : ""} onClick={() => setType("income")}>収入</button></div><form onSubmit={addRecurring}><label>内容<input name="title" autoFocus required maxLength={80} placeholder="例：家賃" defaultValue={editing?.kind === "recurring" ? editing.item.title : ""} /></label><label>金額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" defaultValue={editing?.kind === "recurring" ? editing.item.amountMinor : undefined} /></div></label><div className="form-grid"><label>繰り返し<select name="frequency" defaultValue={editing?.kind === "recurring" ? editing.item.frequency : "monthly"}><option value="monthly">毎月</option><option value="weekly">毎週</option></select></label><label>次回登録日<input name="nextRunOn" required type="date" defaultValue={editing?.kind === "recurring" ? editing.item.nextRunOn : now.toISOString().slice(0, 10)} /></label></div><div className="form-grid"><label>カテゴリ<select key={type} name="category" defaultValue={editing?.kind === "recurring" && (type === editing.item.kind) ? editing.item.category : type === "income" ? (settings.lifeStage === "student" ? "アルバイト" : "給与") : "住まい"}>{(type === "income" ? incomeCategories : expenseCategories).map((category) => <option key={category}>{category}</option>)}</select></label><label>口座・カード<select name="accountId" defaultValue={editing?.kind === "recurring" ? editing.item.accountId ?? "" : ""}><option value="">未設定</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label></div><label>メモ（任意）<input name="note" maxLength={160} defaultValue={editing?.kind === "recurring" ? editing.item.note : ""} /></label><ModalActions saving={saving} close={closeModal} error={error} /></form></>}
       </section></div>}
       {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}
     </main>

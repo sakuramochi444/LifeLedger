@@ -47,6 +47,7 @@ export const budgets = sqliteTable("budgets", {
 export const userSettings = sqliteTable("user_settings", {
   userId: text("user_id").primaryKey(),
   displayName: text("display_name").notNull().default(""),
+  lifeStage: text("life_stage", { enum: ["general", "student", "working", "family"] }).notNull().default("general"),
   theme: text("theme", { enum: ["system", "light", "dark"] }).notNull().default("system"),
   accent: text("accent", { enum: ["forest", "coral", "amber", "blue"] }).notNull().default("forest"),
   compactMode: integer("compact_mode", { mode: "boolean" }).notNull().default(false),

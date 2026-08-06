@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 export const settings = {
-  displayName: "テストユーザー", theme: "light", accent: "forest", compactMode: false,
+  displayName: "テストユーザー", lifeStage: "general", theme: "light", accent: "forest", compactMode: false,
   hideAmounts: false, monthStartDay: 1, defaultKind: "expense", defaultTab: "overview",
   budgetAlerts: true, budgetAlertPercent: 80, billReminders: true, weeklySummary: false,
 };
