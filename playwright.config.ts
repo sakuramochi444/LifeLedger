@@ -21,5 +21,10 @@ export default defineConfig({
     url: "http://127.0.0.1:4173",
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
+    env: {
+      ...process.env,
+      LIFELEDGER_E2E: "true",
+      WRANGLER_SEND_METRICS: "false",
+    },
   },
 });

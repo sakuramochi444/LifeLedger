@@ -95,3 +95,27 @@ export const recurringTransactions = sqliteTable("recurring_transactions", {
 }, (table) => [
   index("idx_recurring_user_due").on(table.userId, table.isActive, table.nextRunOn),
 ]);
+
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  endpoint: text("endpoint").notNull(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  lastSuccessAt: integer("last_success_at", { mode: "timestamp_ms" }),
+}, (table) => [
+  uniqueIndex("idx_push_subscriptions_endpoint").on(table.endpoint),
+  index("idx_push_subscriptions_user").on(table.userId),
+]);
+
+export const notificationEvents = sqliteTable("notification_events", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  type: text("type", { enum: ["bill_reminder", "weekly_summary"] }).notNull(),
+  eventKey: text("event_key").notNull(),
+  sentAt: integer("sent_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  uniqueIndex("idx_notification_events_user_type_key").on(table.userId, table.type, table.eventKey),
+]);

@@ -29,6 +29,42 @@ test("定期取引と口座カードの管理欄を表示する", async ({ page 
   await expect(page.getByRole("dialog")).toContainText("毎週または毎月");
 });
 
+test("各項目を既存値から編集し、定期支出を固定費へ含める", async ({ page }) => {
+  await expect(page.getByText(/[¥￥]72,000/)).toBeVisible();
+  await expect(page.getByText("サブスク1件・定期取引1件（月額換算）")).toBeVisible();
+
+  await page.getByRole("tab").filter({ hasText: "取引" }).first().click();
+  await page.getByRole("button", { name: "食料品を編集" }).click();
+  await expect(page.getByRole("dialog")).toContainText("取引を編集");
+  await expect(page.getByLabel("内容")).toHaveValue("食料品");
+  await page.getByLabel("内容").fill("食料品（更新）");
+  await page.getByRole("button", { name: "保存する" }).click();
+  await expect(page.getByText("食料品（更新）", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "生活口座を編集" }).click();
+  await expect(page.getByLabel("名前")).toHaveValue("生活口座");
+  await page.getByRole("button", { name: "閉じる" }).click();
+  await page.getByRole("button", { name: "家賃を編集" }).click();
+  await expect(page.getByLabel("内容")).toHaveValue("家賃");
+  await page.getByRole("button", { name: "閉じる" }).click();
+
+  await page.getByRole("tab").filter({ hasText: "サブスク" }).first().click();
+  await page.getByRole("button", { name: "動画サービスを編集" }).click();
+  await expect(page.getByLabel("サービス名")).toHaveValue("動画サービス");
+  await page.getByRole("button", { name: "閉じる" }).click();
+
+  await page.getByRole("tab").filter({ hasText: "予算" }).first().click();
+  await page.getByRole("button", { name: "食費予算を編集" }).click();
+  await expect(page.getByLabel("月間上限")).toHaveValue("50000");
+});
+
+test("設定画面に端末単位のプッシュ通知設定を表示する", async ({ page }) => {
+  await page.getByRole("tab").filter({ hasText: "設定" }).first().click();
+  const control = page.locator(".push-control");
+  await expect(control).toContainText("プッシュ通知");
+  await expect(control).toContainText(/有効|無効/);
+});
+
 test("スマホ幅で横にはみ出さず、入力時の自動ズーム対策を維持する", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.name.includes("mobile"), "モバイルプロジェクト専用");
   await page.getByRole("tab").filter({ hasText: "取引" }).first().click();

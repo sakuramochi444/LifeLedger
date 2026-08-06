@@ -24,6 +24,9 @@ LifeLedgerでは、機能をホーム・取引・サブスク・予算・年間�
 - UTF-8 CSVによる取引のインポート・エクスポート
 - 現金・銀行口座・クレジットカード・電子マネーの管理
 - 毎週・毎月の定期取引とCloudflare Cronによる自動登録
+- アプリを閉じていても届くWeb Push通知
+  - サブスク請求日の3日前
+  - 日曜日の週間サマリー（設定時のみ）
 - 年間収支、貯蓄率、12か月推移、カテゴリ内訳の年間レポート
 - サブスクリプションと毎月の請求日の管理
 - カテゴリ別予算と利用率アラート
@@ -66,6 +69,8 @@ flowchart LR
     W --> API[Route Handlers]
     API --> AUTH[Access JWT Verification]
     API --> D1[(Cloudflare D1)]
+    W --> PUSH[Browser Push Service]
+    PUSH --> SW[Service Worker / OS Notification]
     W --> ASSETS[Static Assets]
 ```
 
@@ -81,6 +86,7 @@ flowchart LR
 | 認証 | Cloudflare Zero Trust Access, JOSE |
 | インフラ | Cloudflare Workers, Wrangler |
 | PWA | Web App Manifest, Service Worker |
+| Push通知 | Web Push, VAPID, Push API, Notifications API |
 | テスト | Playwright, axe-core |
 
 ## データ構成
@@ -90,6 +96,8 @@ flowchart LR
 | `transactions` | 収入・支出 |
 | `accounts` | 現金・銀行口座・カード・電子マネー |
 | `recurring_transactions` | 毎週・毎月の自動登録ルール |
+| `push_subscriptions` | ユーザー・端末ごとのPush購読情報 |
+| `notification_events` | 通知の重複送信防止履歴 |
 | `subscriptions` | 月額サービスと請求日 |
 | `budgets` | カテゴリ別予算 |
 | `user_settings` | 表示・家計・通知設定 |
@@ -136,6 +144,22 @@ npx wrangler d1 migrations apply lifeledger-db --remote --config wrangler.jsonc
 npm run build
 npx wrangler deploy
 ```
+
+Web PushではVAPID秘密鍵をソースコードへ保存せず、Cloudflare Workers Secretへ登録します。公開鍵と通知元URLは`wrangler.jsonc`の通常変数です。
+
+```bash
+npx wrangler secret put VAPID_PRIVATE_KEY
+```
+
+## スマートフォンで通知を有効にする
+
+1. LifeLedgerをスマートフォンのホーム画面へ追加する
+2. インストールしたLifeLedgerを開く
+3. 「設定」→「通知とお知らせ」を開く
+4. 「この端末で有効化」を押し、OSの通知許可で「許可」を選ぶ
+5. 「請求リマインダー」または「週間サマリー」を有効にして設定を保存する
+
+通知許可は端末ごとに必要です。端末やブラウザ設定で通知を拒否した場合は、OS側の設定からLifeLedgerの通知を許可してください。
 
 ## ディレクトリ構成
 

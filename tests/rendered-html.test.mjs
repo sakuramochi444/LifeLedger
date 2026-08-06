@@ -43,3 +43,41 @@ test("スマホ入力時の自動ズームを防ぎつつ利用者の拡大操�
   assert.match(css, /input,select,textarea\{font-size:16px!important\}/);
   assert.match(css, /pinch-zoom/);
 });
+
+test("アプリ終了中のWeb Push通知を安全に処理する", async () => {
+  const [schema, migration, api, serviceWorker, sender] = await Promise.all([
+    source("db/schema.ts"),
+    source("drizzle/0004_dashing_revanche.sql"),
+    source("app/api/push-subscriptions/route.ts"),
+    source("public/sw.js"),
+    source("worker/push.ts"),
+  ]);
+  assert.match(schema, /export const pushSubscriptions = sqliteTable/);
+  assert.match(schema, /export const notificationEvents = sqliteTable/);
+  assert.match(migration, /CREATE TABLE `push_subscriptions`/);
+  assert.match(api, /getAccessUser/);
+  assert.match(api, /endpoint\.length > 2048/);
+  assert.match(serviceWorker, /addEventListener\("push"/);
+  assert.match(serviceWorker, /showNotification/);
+  assert.match(serviceWorker, /addEventListener\("notificationclick"/);
+  assert.match(sender, /generateRequestDetails/);
+  assert.match(sender, /response\.status === 404 \|\| response\.status === 410/);
+  assert.match(sender, /INSERT OR IGNORE INTO notification_events/);
+});
+
+test("全家計項目をユーザー単位で編集し、定期支出を固定費へ反映する", async () => {
+  const [page, appDataApi, transactionApi] = await Promise.all([
+    source("app/page.tsx"),
+    source("app/api/app-data/route.ts"),
+    source("app/api/transactions/route.ts"),
+  ]);
+  assert.match(appDataApi, /export async function PATCH/);
+  assert.match(transactionApi, /export async function PATCH/);
+  assert.match(appDataApi, /eq\(subscriptions\.userId, auth\.userId\)/);
+  assert.match(transactionApi, /eq\(transactions\.userId, auth\.userId\)/);
+  for (const kind of ["transaction", "subscription", "budget", "account", "recurring"]) {
+    assert.match(page, new RegExp(`kind: "${kind}"`));
+  }
+  assert.match(page, /const fixedCostTotal = subscriptionTotal \+ recurringExpenseMonthlyTotal/);
+  assert.match(page, /item\.amountMinor \* 52 \/ 12/);
+});

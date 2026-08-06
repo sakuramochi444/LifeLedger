@@ -240,6 +240,95 @@ export async function POST(request: Request) {
   }
 }
 
+export async function PATCH(request: Request) {
+  const auth = await authenticate(request);
+  if (auth.response || !auth.userId) return auth.response;
+
+  try {
+    const payload = await request.json() as Record<string, unknown>;
+    const resource = String(payload.resource ?? "");
+    const id = String(payload.id ?? "").trim();
+    if (!id || !["subscription", "budget", "account", "recurring"].includes(resource)) {
+      return Response.json({ error: "編集対象が正しくありません。" }, { status: 400 });
+    }
+    const db = getDb();
+
+    if (resource === "subscription") {
+      const name = String(payload.name ?? "").trim();
+      const category = String(payload.category ?? "その他").trim();
+      const amountMinor = Math.round(Number(payload.amountMinor));
+      const billingDay = Math.round(Number(payload.billingDay));
+      if (!name || name.length > 80 || !category || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || billingDay < 1 || billingDay > 31) {
+        return Response.json({ error: "サブスクの入力内容を確認してください。" }, { status: 400 });
+      }
+      await db.update(subscriptions).set({ name, amountMinor, billingDay, category }).where(and(eq(subscriptions.id, id), eq(subscriptions.userId, auth.userId)));
+      const [saved] = await db.select().from(subscriptions).where(and(eq(subscriptions.id, id), eq(subscriptions.userId, auth.userId))).limit(1);
+      if (!saved) return Response.json({ error: "サブスクが見つかりません。" }, { status: 404 });
+      return Response.json({ subscription: saved });
+    }
+
+    if (resource === "budget") {
+      const category = String(payload.category ?? "").trim();
+      const limitMinor = Math.round(Number(payload.limitMinor));
+      if (!category || category.length > 40 || !Number.isSafeInteger(limitMinor) || limitMinor <= 0) {
+        return Response.json({ error: "予算の入力内容を確認してください。" }, { status: 400 });
+      }
+      const duplicate = await db.select({ id: budgets.id }).from(budgets).where(and(eq(budgets.userId, auth.userId), eq(budgets.category, category))).limit(1);
+      if (duplicate[0] && duplicate[0].id !== id) return Response.json({ error: "同じカテゴリの予算がすでにあります。" }, { status: 409 });
+      const now = new Date();
+      await db.update(budgets).set({ category, limitMinor, updatedAt: now }).where(and(eq(budgets.id, id), eq(budgets.userId, auth.userId)));
+      const [saved] = await db.select().from(budgets).where(and(eq(budgets.id, id), eq(budgets.userId, auth.userId))).limit(1);
+      if (!saved) return Response.json({ error: "予算が見つかりません。" }, { status: 404 });
+      return Response.json({ budget: saved });
+    }
+
+    if (resource === "account") {
+      const accountTypes = ["cash", "bank", "credit_card", "e_money"] as const;
+      const name = String(payload.name ?? "").trim();
+      const type = accountTypes.includes(payload.type as typeof accountTypes[number]) ? payload.type as typeof accountTypes[number] : null;
+      const openingBalanceMinor = Math.round(Number(payload.openingBalanceMinor) || 0);
+      const closingDay = payload.closingDay ? Math.round(Number(payload.closingDay)) : null;
+      const billingDay = payload.billingDay ? Math.round(Number(payload.billingDay)) : null;
+      const paymentAccountId = String(payload.paymentAccountId ?? "").trim() || null;
+      if (!name || name.length > 80 || !type || !Number.isSafeInteger(openingBalanceMinor) || (closingDay !== null && (closingDay < 1 || closingDay > 31)) || (billingDay !== null && (billingDay < 1 || billingDay > 31))) {
+        return Response.json({ error: "口座・カードの入力内容を確認してください。" }, { status: 400 });
+      }
+      if (paymentAccountId) {
+        const [paymentAccount] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, paymentAccountId), eq(accounts.userId, auth.userId))).limit(1);
+        if (!paymentAccount || paymentAccountId === id) return Response.json({ error: "引落口座が正しくありません。" }, { status: 400 });
+      }
+      await db.update(accounts).set({ name, type, openingBalanceMinor, closingDay: type === "credit_card" ? closingDay : null, billingDay: type === "credit_card" ? billingDay : null, paymentAccountId: type === "credit_card" ? paymentAccountId : null }).where(and(eq(accounts.id, id), eq(accounts.userId, auth.userId)));
+      const [saved] = await db.select().from(accounts).where(and(eq(accounts.id, id), eq(accounts.userId, auth.userId))).limit(1);
+      if (!saved) return Response.json({ error: "口座・カードが見つかりません。" }, { status: 404 });
+      return Response.json({ account: saved });
+    }
+
+    const title = String(payload.title ?? "").trim();
+    const note = String(payload.note ?? "").trim();
+    const category = String(payload.category ?? "").trim();
+    const amountMinor = Math.round(Number(payload.amountMinor));
+    const kind = payload.kind === "income" ? "income" : payload.kind === "expense" ? "expense" : null;
+    const frequency = payload.frequency === "weekly" ? "weekly" : payload.frequency === "monthly" ? "monthly" : null;
+    const nextRunOn = String(payload.nextRunOn ?? "");
+    const accountId = String(payload.accountId ?? "").trim() || null;
+    const dayOfMonth = frequency === "monthly" ? Math.min(28, Math.max(1, Math.round(Number(nextRunOn.slice(8, 10))))) : null;
+    const weekday = frequency === "weekly" ? new Date(`${nextRunOn}T00:00:00Z`).getUTCDay() : null;
+    if (!title || title.length > 80 || note.length > 160 || !category || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || !kind || !frequency || !/^\d{4}-\d{2}-\d{2}$/.test(nextRunOn)) {
+      return Response.json({ error: "定期取引の入力内容を確認してください。" }, { status: 400 });
+    }
+    if (accountId) {
+      const [account] = await db.select({ id: accounts.id }).from(accounts).where(and(eq(accounts.id, accountId), eq(accounts.userId, auth.userId))).limit(1);
+      if (!account) return Response.json({ error: "口座・カードが見つかりません。" }, { status: 400 });
+    }
+    await db.update(recurringTransactions).set({ title, note, category, amountMinor, kind, accountId, frequency, dayOfMonth, weekday, nextRunOn, updatedAt: new Date() }).where(and(eq(recurringTransactions.id, id), eq(recurringTransactions.userId, auth.userId)));
+    const [saved] = await db.select().from(recurringTransactions).where(and(eq(recurringTransactions.id, id), eq(recurringTransactions.userId, auth.userId))).limit(1);
+    if (!saved) return Response.json({ error: "定期取引が見つかりません。" }, { status: 404 });
+    return Response.json({ recurringTransaction: saved });
+  } catch (error) {
+    return fail(error);
+  }
+}
+
 export async function DELETE(request: Request) {
   const auth = await authenticate(request);
   if (auth.response || !auth.userId) return auth.response;

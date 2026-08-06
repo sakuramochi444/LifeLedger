@@ -1,4 +1,4 @@
-const CACHE_NAME = "lifeledger-static-v1";
+const CACHE_NAME = "lifeledger-static-v2";
 const APP_SHELL = [
   "/offline.html",
   "/manifest.webmanifest",
@@ -44,4 +44,32 @@ self.addEventListener("fetch", (event) => {
       });
     }),
   );
+});
+
+self.addEventListener("push", (event) => {
+  let payload = { title: "LifeLedger", body: "新しいお知らせがあります。", url: "/", tag: "lifeledger" };
+  try {
+    if (event.data) payload = { ...payload, ...event.data.json() };
+  } catch {
+    if (event.data) payload.body = event.data.text();
+  }
+  event.waitUntil(self.registration.showNotification(payload.title, {
+    body: payload.body,
+    icon: "/icons/icon-192.png",
+    badge: "/icons/icon-192.png",
+    tag: payload.tag,
+    data: { url: payload.url },
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = new URL(event.notification.data?.url || "/", self.location.origin).href;
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
+    for (const client of windows) {
+      if ("navigate" in client) await client.navigate(targetUrl);
+      if ("focus" in client) return client.focus();
+    }
+    return self.clients.openWindow(targetUrl);
+  }));
 });

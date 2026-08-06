@@ -37,6 +37,8 @@
 
   "vars": {
     "TEAM_DOMAIN": "https://sakuramochi444.cloudflareaccess.com",
-    "POLICY_AUD": "ddf4eacd92bcb0d4643bdb6cf630ba49be57ec2c52b09825a4b209d248d6a7b0"
+    "POLICY_AUD": "ddf4eacd92bcb0d4643bdb6cf630ba49be57ec2c52b09825a4b209d248d6a7b0",
+    "VAPID_PUBLIC_KEY": "BPF085bBWjgZ73esiT2OsvxXU3wzlhIfxRcpJqhGBb4hKOoKfLGZML5PCkngaVE8I_5eBUFH0CiS-oEMpkGHLf4",
+    "VAPID_SUBJECT": "https://lifeledger.0404taichi8.workers.dev"
   }
 }
