@@ -117,3 +117,16 @@ test("カスタムカテゴリをD1へユーザー単位で保存し、スマホ
   assert.match(page, /icon: "⇄", label: "取引"/);
   assert.match(css, /\.mobile-nav>button\{flex:1 1 20%;width:20%/);
 });
+
+test("標準カテゴリの非表示と復元をユーザー単位で永続化する", async () => {
+  const [page, schema, api] = await Promise.all([
+    source("app/page.tsx"),
+    source("db/schema.ts"),
+    source("app/api/app-data/route.ts"),
+  ]);
+  assert.match(schema, /export const hiddenCategories = sqliteTable/);
+  assert.match(api, /eq\(hiddenCategories\.userId, auth\.userId\)/);
+  assert.match(page, /hideStandardCategory/);
+  assert.match(page, /restoreStandardCategory/);
+  assert.match(page, /削除した標準カテゴリ/);
+});

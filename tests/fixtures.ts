@@ -27,6 +27,7 @@ export async function mockAppApi(page: Page) {
       if (payload.resource === "account") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ account: base }) });
       if (payload.resource === "recurring") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ recurringTransaction: base }) });
       if (payload.resource === "category") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ category: { ...base, color: payload.color } }) });
+      if (payload.resource === "hidden-category") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ hiddenCategory: base }) });
     }
     return route.fulfill({ contentType: "application/json", body: JSON.stringify({
       subscriptions: [{ id: "sub-1", name: "動画サービス", amountMinor: 7000, billingDay: 12, category: "娯楽", isActive: true }],
@@ -34,6 +35,7 @@ export async function mockAppApi(page: Page) {
       accounts: [{ id: "bank-1", name: "生活口座", type: "bank", openingBalanceMinor: 100000, closingDay: null, billingDay: null, paymentAccountId: null, isActive: true }],
       recurringTransactions: [{ id: "rec-1", title: "家賃", note: "", category: "住まい", amountMinor: 65000, kind: "expense", accountId: "bank-1", frequency: "monthly", dayOfMonth: 25, weekday: null, nextRunOn: "2026-09-25", isActive: true }],
       categories: [],
+      hiddenCategories: [],
     }) });
   });
   await page.route("**/api/transactions/export", (route) => route.fulfill({ contentType: "text/csv", body: "日付,種別,内容\n2026-01-01,支出,食料品" }));

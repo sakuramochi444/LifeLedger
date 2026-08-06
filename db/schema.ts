@@ -56,6 +56,16 @@ export const categories = sqliteTable("categories", {
   index("idx_categories_user_created").on(table.userId, table.createdAt),
 ]);
 
+export const hiddenCategories = sqliteTable("hidden_categories", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  name: text("name").notNull(),
+  kind: text("kind", { enum: ["income", "expense"] }).notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  uniqueIndex("idx_hidden_categories_user_kind_name").on(table.userId, table.kind, table.name),
+]);
+
 export const userSettings = sqliteTable("user_settings", {
   userId: text("user_id").primaryKey(),
   displayName: text("display_name").notNull().default(""),

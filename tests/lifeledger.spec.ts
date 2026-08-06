@@ -77,6 +77,15 @@ test("個人設定でカテゴリを追加・削除できる", async ({ page }) 
   await expect(page.getByText("ペット", { exact: true })).toHaveCount(0);
 });
 
+test("標準カテゴリを削除して復元できる", async ({ page }) => {
+  await page.getByRole("button", { name: "個人設定を開く" }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "食費を削除" }).click();
+  await expect(page.getByRole("button", { name: "食費を復元" })).toHaveCount(1);
+  await page.getByRole("button", { name: "食費を復元" }).click();
+  await expect(page.getByRole("button", { name: "食費を削除" })).toHaveCount(1);
+});
+
 test("学生向け利用スタイルと収支カテゴリを選択できる", async ({ page }) => {
   await page.getByRole("button", { name: "個人設定を開く" }).click();
   await page.getByLabel("利用スタイル").selectOption("student");

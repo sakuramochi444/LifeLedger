@@ -11,6 +11,7 @@ type Budget = { id: string; category: string; limitMinor: number; createdAt: str
 type Account = { id: string; name: string; type: "cash" | "bank" | "credit_card" | "e_money"; openingBalanceMinor: number; closingDay: number | null; billingDay: number | null; paymentAccountId: string | null; isActive: boolean; createdAt: string };
 type RecurringTransaction = { id: string; title: string; note: string; category: string; amountMinor: number; kind: "income" | "expense"; accountId: string | null; frequency: "weekly" | "monthly"; dayOfMonth: number | null; weekday: number | null; nextRunOn: string; isActive: boolean; createdAt: string };
 type CustomCategory = { id: string; name: string; kind: "income" | "expense"; color: string; createdAt: string };
+type HiddenCategory = { id: string; name: string; kind: "income" | "expense"; createdAt: string };
 type EditTarget =
   | { kind: "transaction"; item: Transaction }
   | { kind: "subscription"; item: Subscription }
@@ -81,6 +82,7 @@ export default function Home() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [recurringTransactions, setRecurringTransactions] = useState<RecurringTransaction[]>([]);
   const [customCategories, setCustomCategories] = useState<CustomCategory[]>([]);
+  const [hiddenCategories, setHiddenCategories] = useState<HiddenCategory[]>([]);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryKind, setNewCategoryKind] = useState<"expense" | "income">("expense");
   const [settings, setSettings] = useState<Settings>(defaultSettings);
@@ -115,7 +117,7 @@ export default function Home() {
     try {
       const [transactionData, appData] = await Promise.all([
         fetch("/api/transactions", { cache: "no-store", credentials: "same-origin" }).then((response) => readJson<{ transactions: Transaction[] }>(response)),
-        fetch("/api/app-data", { cache: "no-store", credentials: "same-origin" }).then((response) => readJson<{ subscriptions: Subscription[]; budgets: Budget[]; accounts: Account[]; recurringTransactions: RecurringTransaction[]; categories: CustomCategory[]; settings: Settings }>(response)),
+        fetch("/api/app-data", { cache: "no-store", credentials: "same-origin" }).then((response) => readJson<{ subscriptions: Subscription[]; budgets: Budget[]; accounts: Account[]; recurringTransactions: RecurringTransaction[]; categories: CustomCategory[]; hiddenCategories: HiddenCategory[]; settings: Settings }>(response)),
       ]);
       setTransactions(transactionData.transactions ?? []);
       setSubscriptions(appData.subscriptions ?? []);
@@ -123,6 +125,7 @@ export default function Home() {
       setAccounts(appData.accounts ?? []);
       setRecurringTransactions(appData.recurringTransactions ?? []);
       setCustomCategories(appData.categories ?? []);
+      setHiddenCategories(appData.hiddenCategories ?? []);
       setSettings(appData.settings ?? defaultSettings);
       setType((appData.settings ?? defaultSettings).defaultKind);
       if (!tabTouched.current) {
@@ -150,8 +153,8 @@ export default function Home() {
   }, [settings]);
 
   const selectedMonth = `${monthIndex + 1}`.padStart(2, "0");
-  const expenseCategoryOptions = useMemo(() => [...expenseCategories, ...customCategories.filter((item) => item.kind === "expense").map((item) => item.name)], [customCategories]);
-  const incomeCategoryOptions = useMemo(() => [...incomeCategories, ...customCategories.filter((item) => item.kind === "income").map((item) => item.name)], [customCategories]);
+  const expenseCategoryOptions = useMemo(() => [...expenseCategories.filter((name) => !hiddenCategories.some((item) => item.kind === "expense" && item.name === name)), ...customCategories.filter((item) => item.kind === "expense").map((item) => item.name)], [customCategories, hiddenCategories]);
+  const incomeCategoryOptions = useMemo(() => [...incomeCategories.filter((name) => !hiddenCategories.some((item) => item.kind === "income" && item.name === name)), ...customCategories.filter((item) => item.kind === "income").map((item) => item.name)], [customCategories, hiddenCategories]);
   const categoryColorMap = useMemo(() => ({ ...categoryColors, ...Object.fromEntries(customCategories.map((item) => [item.name, item.color])) }), [customCategories]);
   const monthTransactions = useMemo(() => transactions.filter((item) => item.occurredOn.startsWith(`${year}-${selectedMonth}`)), [transactions, selectedMonth, year]);
   const totals = useMemo(() => ({
@@ -351,6 +354,24 @@ export default function Home() {
     showToast(`${item.name}を削除しました`);
   };
 
+  const hideStandardCategory = async (name: string, kind: "expense" | "income") => {
+    if (!window.confirm(`標準カテゴリ「${name}」を削除しますか？\n過去の取引に付いているカテゴリ名は残ります。`)) return;
+    setSaving(true); setError("");
+    try {
+      const body = await fetch("/api/app-data", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "hidden-category", name, kind }) }).then((response) => readJson<{ hiddenCategory: HiddenCategory }>(response));
+      setHiddenCategories((current) => current.some((item) => item.id === body.hiddenCategory.id) ? current : [...current, body.hiddenCategory]);
+      showToast(`${name}を削除しました`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "カテゴリを削除できませんでした。"); }
+    finally { setSaving(false); }
+  };
+
+  const restoreStandardCategory = async (item: HiddenCategory) => {
+    const response = await fetch(`/api/app-data?resource=hidden-category&id=${encodeURIComponent(item.id)}`, { method: "DELETE", credentials: "same-origin" });
+    if (!response.ok) return showToast("カテゴリを復元できませんでした");
+    setHiddenCategories((current) => current.filter((category) => category.id !== item.id));
+    showToast(`${item.name}を復元しました`);
+  };
+
   const removeItem = async (resource: "subscription" | "budget" | "account" | "recurring", id: string, label: string) => {
     if (!window.confirm(`「${label}」を削除しますか？`)) return;
     const response = await fetch(`/api/app-data?resource=${resource}&id=${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" });
@@ -504,8 +525,9 @@ export default function Home() {
               <button type="button" disabled={saving || !newCategoryName.trim()} onClick={() => void addCategory()}>追加</button>
             </div>
             <div className="category-manager" aria-label="カテゴリ一覧">
-              <p>標準カテゴリ</p><div>{(newCategoryKind === "expense" ? expenseCategories : incomeCategories).map((name) => <span className="category-chip standard" key={name}>{name}</span>)}</div>
+              <p>標準カテゴリ</p><div>{(newCategoryKind === "expense" ? expenseCategories : incomeCategories).filter((name) => !hiddenCategories.some((item) => item.kind === newCategoryKind && item.name === name)).map((name) => <span className="category-chip standard" key={name}>{name}<button type="button" aria-label={`${name}を削除`} onClick={() => void hideStandardCategory(name, newCategoryKind)}>×</button></span>)}</div>
               <p>追加したカテゴリ</p><div>{customCategories.filter((item) => item.kind === newCategoryKind).length ? customCategories.filter((item) => item.kind === newCategoryKind).map((item) => <span className="category-chip custom" key={item.id}><i style={{ background: item.color }}></i>{item.name}<button type="button" aria-label={`${item.name}を削除`} onClick={() => void removeCategory(item)}>×</button></span>) : <small>追加したカテゴリはありません。</small>}</div>
+              {hiddenCategories.some((item) => item.kind === newCategoryKind) && <><p>削除した標準カテゴリ</p><div>{hiddenCategories.filter((item) => item.kind === newCategoryKind).map((item) => <span className="category-chip restored" key={item.id}>{item.name}<button type="button" aria-label={`${item.name}を復元`} onClick={() => void restoreStandardCategory(item)}>↺</button></span>)}</div></>}
             </div>
           </SettingsSection>
           <SettingsSection icon="♢" title="通知とお知らせ" copy="必要なタイミングだけお知らせ">

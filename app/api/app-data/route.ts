@@ -1,6 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "../../../db";
-import { accounts, budgets, categories, recurringTransactions, subscriptions, userSettings } from "../../../db/schema";
+import { accounts, budgets, categories, hiddenCategories, recurringTransactions, subscriptions, userSettings } from "../../../db/schema";
 import { getAccessUser } from "../../cloudflare-access";
 
 const DEFAULT_SETTINGS = {
@@ -41,13 +41,14 @@ export async function GET(request: Request) {
 
   try {
     const db = getDb();
-    const [subscriptionRows, budgetRows, settingsRows, accountRows, recurringRows, categoryRows] = await Promise.all([
+    const [subscriptionRows, budgetRows, settingsRows, accountRows, recurringRows, categoryRows, hiddenCategoryRows] = await Promise.all([
       db.select().from(subscriptions).where(eq(subscriptions.userId, auth.userId)).orderBy(asc(subscriptions.billingDay)),
       db.select().from(budgets).where(eq(budgets.userId, auth.userId)).orderBy(asc(budgets.category)),
       db.select().from(userSettings).where(eq(userSettings.userId, auth.userId)).limit(1),
       db.select().from(accounts).where(eq(accounts.userId, auth.userId)).orderBy(asc(accounts.createdAt)),
       db.select().from(recurringTransactions).where(eq(recurringTransactions.userId, auth.userId)).orderBy(asc(recurringTransactions.nextRunOn)),
       db.select().from(categories).where(eq(categories.userId, auth.userId)).orderBy(asc(categories.createdAt)),
+      db.select().from(hiddenCategories).where(eq(hiddenCategories.userId, auth.userId)).orderBy(asc(hiddenCategories.createdAt)),
     ]);
     const saved = settingsRows[0];
     return Response.json({
@@ -56,6 +57,7 @@ export async function GET(request: Request) {
       accounts: accountRows,
       recurringTransactions: recurringRows,
       categories: categoryRows,
+      hiddenCategories: hiddenCategoryRows,
       settings: saved ? {
         displayName: saved.displayName,
         lifeStage: saved.lifeStage,
@@ -120,6 +122,19 @@ export async function POST(request: Request) {
       const row = { id: crypto.randomUUID(), userId: auth.userId, name, kind, color, createdAt: new Date() };
       await db.insert(categories).values(row);
       return Response.json({ category: row }, { status: 201 });
+    }
+
+    if (resource === "hidden-category") {
+      const name = String(payload.name ?? "").trim();
+      const kind = payload.kind === "income" ? "income" : payload.kind === "expense" ? "expense" : null;
+      if (!name || name.length > 40 || !kind) {
+        return Response.json({ error: "カテゴリ名と種類を確認してください。" }, { status: 400 });
+      }
+      const [existing] = await db.select().from(hiddenCategories).where(and(eq(hiddenCategories.userId, auth.userId), eq(hiddenCategories.kind, kind), eq(hiddenCategories.name, name))).limit(1);
+      if (existing) return Response.json({ hiddenCategory: existing });
+      const row = { id: crypto.randomUUID(), userId: auth.userId, name, kind, createdAt: new Date() };
+      await db.insert(hiddenCategories).values(row);
+      return Response.json({ hiddenCategory: row }, { status: 201 });
     }
 
     if (resource === "budget") {
@@ -358,7 +373,7 @@ export async function DELETE(request: Request) {
     const url = new URL(request.url);
     const resource = url.searchParams.get("resource");
     const id = url.searchParams.get("id");
-    if (!id || !["subscription", "budget", "account", "recurring", "category"].includes(resource ?? "")) {
+    if (!id || !["subscription", "budget", "account", "recurring", "category", "hidden-category"].includes(resource ?? "")) {
       return Response.json({ error: "削除対象が正しくありません。" }, { status: 400 });
     }
     const db = getDb();
@@ -367,6 +382,7 @@ export async function DELETE(request: Request) {
     if (resource === "account") await db.delete(accounts).where(and(eq(accounts.id, id), eq(accounts.userId, auth.userId)));
     if (resource === "recurring") await db.delete(recurringTransactions).where(and(eq(recurringTransactions.id, id), eq(recurringTransactions.userId, auth.userId)));
     if (resource === "category") await db.delete(categories).where(and(eq(categories.id, id), eq(categories.userId, auth.userId)));
+    if (resource === "hidden-category") await db.delete(hiddenCategories).where(and(eq(hiddenCategories.id, id), eq(hiddenCategories.userId, auth.userId)));
     return Response.json({ ok: true });
   } catch (error) {
     return fail(error);
