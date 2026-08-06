@@ -88,8 +88,8 @@ export default function Home() {
     setError("");
     try {
       const [transactionData, appData] = await Promise.all([
-        fetch("/api/transactions", { cache: "no-store" }).then((response) => readJson<{ transactions: Transaction[] }>(response)),
-        fetch("/api/app-data", { cache: "no-store" }).then((response) => readJson<{ subscriptions: Subscription[]; budgets: Budget[]; settings: Settings }>(response)),
+        fetch("/api/transactions", { cache: "no-store", credentials: "same-origin" }).then((response) => readJson<{ transactions: Transaction[] }>(response)),
+        fetch("/api/app-data", { cache: "no-store", credentials: "same-origin" }).then((response) => readJson<{ subscriptions: Subscription[]; budgets: Budget[]; settings: Settings }>(response)),
       ]);
       setTransactions(transactionData.transactions ?? []);
       setSubscriptions(appData.subscriptions ?? []);
@@ -154,7 +154,7 @@ export default function Home() {
     const payload = { title: String(data.get("title") || "").trim(), note: String(data.get("note") || "").trim(), category: String(data.get("category") || "その他"), occurredOn: String(data.get("occurredOn") || ""), amountMinor: Number(data.get("amount")), kind: type };
     setSaving(true); setError("");
     try {
-      const body = await fetch("/api/transactions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }).then((response) => readJson<{ transaction: Transaction }>(response));
+      const body = await fetch("/api/transactions", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }).then((response) => readJson<{ transaction: Transaction }>(response));
       setTransactions((current) => [body.transaction, ...current]);
       setMonthIndex(Number(payload.occurredOn.slice(5, 7)) - 1);
       form.reset(); setModal(null); showToast(`${payload.title}を記録しました`);
@@ -168,7 +168,7 @@ export default function Home() {
     const data = new FormData(form);
     setSaving(true); setError("");
     try {
-      const body = await fetch("/api/app-data", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "subscription", name: data.get("name"), amountMinor: Number(data.get("amount")), billingDay: Number(data.get("billingDay")), category: data.get("category") }) }).then((response) => readJson<{ subscription: Subscription }>(response));
+      const body = await fetch("/api/app-data", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "subscription", name: data.get("name"), amountMinor: Number(data.get("amount")), billingDay: Number(data.get("billingDay")), category: data.get("category") }) }).then((response) => readJson<{ subscription: Subscription }>(response));
       setSubscriptions((current) => [...current, body.subscription].sort((a, b) => a.billingDay - b.billingDay));
       form.reset(); setModal(null); showToast("サブスクを追加しました");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "保存できませんでした。"); }
@@ -181,7 +181,7 @@ export default function Home() {
     const data = new FormData(form);
     setSaving(true); setError("");
     try {
-      const body = await fetch("/api/app-data", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "budget", category: data.get("category"), limitMinor: Number(data.get("limit")) }) }).then((response) => readJson<{ budget: Budget }>(response));
+      const body = await fetch("/api/app-data", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "budget", category: data.get("category"), limitMinor: Number(data.get("limit")) }) }).then((response) => readJson<{ budget: Budget }>(response));
       setBudgets((current) => [...current.filter((item) => item.category !== body.budget.category), body.budget].sort((a, b) => a.category.localeCompare(b.category, "ja")));
       form.reset(); setModal(null); showToast("予算を保存しました");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "保存できませんでした。"); }
@@ -192,7 +192,7 @@ export default function Home() {
     event.preventDefault();
     setSaving(true); setError("");
     try {
-      const body = await fetch("/api/app-data", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "settings", ...settings }) }).then((response) => readJson<{ settings: Settings }>(response));
+      const body = await fetch("/api/app-data", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "settings", ...settings }) }).then((response) => readJson<{ settings: Settings }>(response));
       setSettings(body.settings); showToast("個人設定を保存しました");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "設定を保存できませんでした。"); }
     finally { setSaving(false); }
@@ -200,7 +200,7 @@ export default function Home() {
 
   const removeItem = async (resource: "subscription" | "budget", id: string, label: string) => {
     if (!window.confirm(`「${label}」を削除しますか？`)) return;
-    const response = await fetch(`/api/app-data?resource=${resource}&id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    const response = await fetch(`/api/app-data?resource=${resource}&id=${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" });
     if (!response.ok) return showToast("削除できませんでした");
     if (resource === "subscription") setSubscriptions((current) => current.filter((item) => item.id !== id));
     else setBudgets((current) => current.filter((item) => item.id !== id));
@@ -209,7 +209,7 @@ export default function Home() {
 
   const removeTransaction = async (item: Transaction) => {
     if (!window.confirm(`「${item.title}」を削除しますか？`)) return;
-    const response = await fetch(`/api/transactions?id=${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    const response = await fetch(`/api/transactions?id=${encodeURIComponent(item.id)}`, { method: "DELETE", credentials: "same-origin" });
     if (response.ok) { setTransactions((current) => current.filter((row) => row.id !== item.id)); showToast("取引を削除しました"); }
     else showToast("削除できませんでした");
   };

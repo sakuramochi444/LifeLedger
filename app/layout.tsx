@@ -27,7 +27,6 @@ export async function generateMetadata(): Promise<Metadata> {
     title,
     description,
     applicationName: "LifeLedger",
-    manifest: "/manifest.webmanifest",
     appleWebApp: {
       capable: true,
       title: "LifeLedger",
@@ -49,6 +48,9 @@ export async function generateMetadata(): Promise<Metadata> {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
       <html lang="ja">
+        <head>
+          <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
+        </head>
         <body>
           <PwaRegister />
           {children}
