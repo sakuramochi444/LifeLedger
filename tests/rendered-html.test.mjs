@@ -1,91 +1,45 @@
 import assert from "node:assert/strict";
-import { access, readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const developmentPreviewMeta =
-  /<meta(?=[^>]*\bname=["']codex-preview["'])(?=[^>]*\bcontent=["']development["'])[^>]*>/i;
-const templateRoot = new URL("../", import.meta.url);
-const previewRoot = new URL("../app/_sites-preview/", import.meta.url);
+const root = new URL("../", import.meta.url);
+const source = (path) => readFile(new URL(path, root), "utf8");
 
-async function render() {
-  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
-  workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
-  const { default: worker } = await import(workerUrl.href);
-
-  return worker.fetch(
-    new Request("http://localhost/", {
-      headers: { accept: "text/html" },
-    }),
-    {
-      ASSETS: {
-        fetch: async () => new Response("Not found", { status: 404 }),
-      },
-    },
-    {
-      waitUntil() {},
-      passThroughOnException() {},
-    },
-  );
-}
-
-test("server-renders the starter loading skeleton", async () => {
-  const response = await render();
-  assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
-
-  const html = await response.text();
-  assert.match(html, developmentPreviewMeta);
-  assert.match(html, /<title>Your site is taking shape<\/title>/i);
-  assert.match(html, /Building your site/);
-  assert.match(html, /Your site is taking shape/);
-  assert.match(
-    html,
-    /Your first version will appear here automatically when it’s ready\./,
-  );
-  assert.doesNotMatch(html, /Codex/);
-  assert.match(html, /react-loading-skeleton/);
-  assert.match(html, /role="status"/);
-});
-
-test("keeps the loading skeleton scoped and disposable", async () => {
-  const [preview, css, page, layout, packageJson, files] = await Promise.all([
-    readFile(new URL("SkeletonPreview.tsx", previewRoot), "utf8"),
-    readFile(new URL("preview.css", previewRoot), "utf8"),
-    readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../app/layout.tsx", import.meta.url), "utf8"),
-    readFile(new URL("../package.json", import.meta.url), "utf8"),
-    readdir(previewRoot),
+test("口座と定期取引を重複なく保存するD1スキーマを持つ", async () => {
+  const [schema, migration] = await Promise.all([
+    source("db/schema.ts"),
+    source("drizzle/0003_third_photon.sql"),
   ]);
 
-  assert.deepEqual(files.sort(), ["SkeletonPreview.tsx", "preview.css"]);
-  assert.match(preview, /from "react-loading-skeleton"/);
-  assert.match(preview, /baseColor="#eceae7"/);
-  assert.match(preview, /highlightColor="#f9f8f6"/);
-  assert.match(preview, /duration=\{2\.8\}/);
-  assert.match(preview, /sites-skeleton-search-placeholder/);
-  assert.match(packageJson, /"react-loading-skeleton": "3\.5\.0"/);
+  assert.match(schema, /export const accounts = sqliteTable/);
+  assert.match(schema, /export const recurringTransactions = sqliteTable/);
+  assert.match(schema, /uniqueIndex\("idx_transactions_recurring_occurrence"\)/);
+  assert.match(migration, /CREATE TABLE `accounts`/);
+  assert.match(migration, /CREATE TABLE `recurring_transactions`/);
+  assert.match(migration, /CREATE UNIQUE INDEX `idx_transactions_recurring_occurrence`/);
+});
 
-  const shellIndex = preview.indexOf('className="sites-skeleton-shell"');
-  const statusIndex = preview.indexOf('className="sites-skeleton-status"');
-  assert.ok(shellIndex >= 0 && statusIndex > shellIndex);
-  assert.match(css, /position:\s*fixed/);
-  assert.match(css, /inset:\s*0/);
-  assert.match(css, /opacity:\s*0\.52/);
-  assert.match(css, /prefers-reduced-motion:\s*reduce/);
-  assert.doesNotMatch(css, /#020617|canvas|pets|progress/i);
-  assert.doesNotMatch(
-    preview,
-    /loading-spinner|status-mark|status-progress|canvas|cookie|random/i,
-  );
+test("CronとCSV入出力に運用上の安全策がある", async () => {
+  const [worker, config, csvImport, csvExport, csvUtility] = await Promise.all([
+    source("worker/index.ts"),
+    source("wrangler.jsonc"),
+    source("app/api/transactions/import/route.ts"),
+    source("app/api/transactions/export/route.ts"),
+    source("lib/csv.ts"),
+  ]);
 
-  assert.match(page, /export const metadata:\s*Metadata/);
-  assert.match(page, /"codex-preview": "development"/);
-  assert.match(page, /<SkeletonPreview \/>/);
-  assert.match(layout, /title:\s*"Starter Project"/);
-  assert.doesNotMatch(layout, /codex-preview|_sites-preview|themeColor|\bViewport\b/);
-  assert.doesNotMatch(css, /(^|\s)(html|body)\s*\{/m);
+  assert.match(worker, /async scheduled/);
+  assert.match(worker, /INSERT OR IGNORE INTO transactions/);
+  assert.match(config, /"crons": \["5 15 \* \* \*"\]/);
+  assert.match(csvImport, /MAX_CSV_BYTES = 2 \* 1024 \* 1024/);
+  assert.match(csvImport, /MAX_ROWS = 2000/);
+  assert.match(csvExport, /charset=utf-8/);
+  assert.match(csvUtility, /CSV injection/);
+});
 
-  await assert.rejects(
-    access(new URL("public/_sites-preview", templateRoot)),
-  );
+test("スマホ入力時の自動ズームを防ぎつつ利用者の拡大操作を許可する", async () => {
+  const [layout, css] = await Promise.all([source("app/layout.tsx"), source("app/globals.css")]);
+  assert.doesNotMatch(layout, /userScalable:\s*false|maximumScale:\s*1/);
+  assert.match(css, /input,select,textarea\{font-size:16px!important\}/);
+  assert.match(css, /pinch-zoom/);
 });

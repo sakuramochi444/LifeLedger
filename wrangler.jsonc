@@ -24,6 +24,10 @@
     "enabled": true
   },
 
+  "triggers": {
+    "crons": ["5 15 * * *"]
+  },
+
   "rules": [
     {
       "type": "ESModule",

@@ -2,11 +2,13 @@
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
-type Tab = "overview" | "transactions" | "subscriptions" | "budget" | "settings";
-type ModalKind = "transaction" | "subscription" | "budget" | null;
-type Transaction = { id: string; title: string; note: string; category: string; occurredOn: string; amountMinor: number; kind: "income" | "expense"; createdAt: string };
+type Tab = "overview" | "transactions" | "subscriptions" | "budget" | "reports" | "settings";
+type ModalKind = "transaction" | "subscription" | "budget" | "account" | "recurring" | null;
+type Transaction = { id: string; title: string; note: string; category: string; occurredOn: string; amountMinor: number; kind: "income" | "expense"; accountId: string | null; recurringId: string | null; createdAt: string };
 type Subscription = { id: string; name: string; amountMinor: number; billingDay: number; category: string; isActive: boolean; createdAt: string };
 type Budget = { id: string; category: string; limitMinor: number; createdAt: string; updatedAt: string };
+type Account = { id: string; name: string; type: "cash" | "bank" | "credit_card" | "e_money"; openingBalanceMinor: number; closingDay: number | null; billingDay: number | null; paymentAccountId: string | null; isActive: boolean; createdAt: string };
+type RecurringTransaction = { id: string; title: string; note: string; category: string; amountMinor: number; kind: "income" | "expense"; accountId: string | null; frequency: "weekly" | "monthly"; dayOfMonth: number | null; weekday: number | null; nextRunOn: string; isActive: boolean; createdAt: string };
 type Settings = {
   displayName: string;
   theme: "system" | "light" | "dark";
@@ -32,11 +34,15 @@ const categoryColors: Record<string, string> = {
   住まい: "#ef684f", 食費: "#f1ad4b", 暮らし: "#1b4b44", 交通: "#6f91ae",
   交際費: "#9a75a3", 医療: "#6aa18d", 収入: "#62a488", その他: "#d5cec1",
 };
+const accountTypeLabels: Record<Account["type"], string> = {
+  cash: "現金", bank: "銀行口座", credit_card: "クレジットカード", e_money: "電子マネー",
+};
 const navItems: { id: Tab; icon: string; label: string }[] = [
   { id: "overview", icon: "⌂", label: "ホーム" },
   { id: "transactions", icon: "↕", label: "取引" },
   { id: "subscriptions", icon: "↻", label: "サブスク" },
   { id: "budget", icon: "◎", label: "予算" },
+  { id: "reports", icon: "▤", label: "年間" },
   { id: "settings", icon: "⚙", label: "設定" },
 ];
 const yen = new Intl.NumberFormat("ja-JP", { style: "currency", currency: "JPY", maximumFractionDigits: 0 });
@@ -61,11 +67,15 @@ export default function Home() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [recurringTransactions, setRecurringTransactions] = useState<RecurringTransaction[]>([]);
   const [settings, setSettings] = useState<Settings>(defaultSettings);
   const [modal, setModal] = useState<ModalKind>(null);
   const [type, setType] = useState<"expense" | "income">("expense");
   const [toast, setToast] = useState("");
   const [query, setQuery] = useState("");
+  const [accountFilter, setAccountFilter] = useState("all");
+  const [reportYear, setReportYear] = useState(now.getFullYear());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -89,11 +99,13 @@ export default function Home() {
     try {
       const [transactionData, appData] = await Promise.all([
         fetch("/api/transactions", { cache: "no-store", credentials: "same-origin" }).then((response) => readJson<{ transactions: Transaction[] }>(response)),
-        fetch("/api/app-data", { cache: "no-store", credentials: "same-origin" }).then((response) => readJson<{ subscriptions: Subscription[]; budgets: Budget[]; settings: Settings }>(response)),
+        fetch("/api/app-data", { cache: "no-store", credentials: "same-origin" }).then((response) => readJson<{ subscriptions: Subscription[]; budgets: Budget[]; accounts: Account[]; recurringTransactions: RecurringTransaction[]; settings: Settings }>(response)),
       ]);
       setTransactions(transactionData.transactions ?? []);
       setSubscriptions(appData.subscriptions ?? []);
       setBudgets(appData.budgets ?? []);
+      setAccounts(appData.accounts ?? []);
+      setRecurringTransactions(appData.recurringTransactions ?? []);
       setSettings(appData.settings ?? defaultSettings);
       setType((appData.settings ?? defaultSettings).defaultKind);
       if (!tabTouched.current) setActive((appData.settings ?? defaultSettings).defaultTab);
@@ -123,7 +135,11 @@ export default function Home() {
     income: monthTransactions.filter((item) => item.kind === "income").reduce((sum, item) => sum + item.amountMinor, 0),
     expense: monthTransactions.filter((item) => item.kind === "expense").reduce((sum, item) => sum + item.amountMinor, 0),
   }), [monthTransactions]);
-  const filteredTransactions = useMemo(() => monthTransactions.filter((item) => `${item.title} ${item.note} ${item.category}`.toLowerCase().includes(query.toLowerCase())), [monthTransactions, query]);
+  const filteredTransactions = useMemo(() => monthTransactions.filter((item) => {
+    const matchesText = `${item.title} ${item.note} ${item.category}`.toLowerCase().includes(query.toLowerCase());
+    return matchesText && (accountFilter === "all" || item.accountId === accountFilter);
+  }), [monthTransactions, query, accountFilter]);
+  const accountNames = useMemo(() => new Map(accounts.map((account) => [account.id, account.name])), [accounts]);
   const categoryTotals = useMemo(() => {
     const amounts = new Map<string, number>();
     monthTransactions.filter((item) => item.kind === "expense").forEach((item) => amounts.set(item.category, (amounts.get(item.category) ?? 0) + item.amountMinor));
@@ -138,10 +154,33 @@ export default function Home() {
   }), [transactions, monthIndex, year]);
   const chartMax = Math.max(1, ...sixMonths.flatMap((item) => [item.income, item.expense]));
   const subscriptionTotal = subscriptions.filter((item) => item.isActive).reduce((sum, item) => sum + item.amountMinor, 0);
+  const reportTransactions = useMemo(() => transactions.filter((item) => item.occurredOn.startsWith(`${reportYear}-`)), [transactions, reportYear]);
+  const annualTotals = useMemo(() => ({
+    income: reportTransactions.filter((item) => item.kind === "income").reduce((sum, item) => sum + item.amountMinor, 0),
+    expense: reportTransactions.filter((item) => item.kind === "expense").reduce((sum, item) => sum + item.amountMinor, 0),
+  }), [reportTransactions]);
+  const annualMonths = useMemo(() => Array.from({ length: 12 }, (_, index) => {
+    const key = `${reportYear}-${`${index + 1}`.padStart(2, "0")}`;
+    const rows = reportTransactions.filter((item) => item.occurredOn.startsWith(key));
+    return { label: `${index + 1}月`, income: rows.filter((item) => item.kind === "income").reduce((sum, item) => sum + item.amountMinor, 0), expense: rows.filter((item) => item.kind === "expense").reduce((sum, item) => sum + item.amountMinor, 0) };
+  }), [reportTransactions, reportYear]);
+  const annualMax = Math.max(1, ...annualMonths.flatMap((item) => [item.income, item.expense]));
+  const annualCategories = useMemo(() => {
+    const values = new Map<string, number>();
+    reportTransactions.filter((item) => item.kind === "expense").forEach((item) => values.set(item.category, (values.get(item.category) ?? 0) + item.amountMinor));
+    return [...values.entries()].map(([name, value]) => ({ name, value, percent: annualTotals.expense ? Math.round(value / annualTotals.expense * 100) : 0 })).sort((a, b) => b.value - a.value);
+  }, [reportTransactions, annualTotals.expense]);
+  const accountBalances = useMemo(() => accounts.map((account) => {
+    const rows = transactions.filter((item) => item.accountId === account.id);
+    const movement = rows.reduce((sum, item) => sum + (account.type === "credit_card"
+      ? (item.kind === "expense" ? item.amountMinor : -item.amountMinor)
+      : (item.kind === "income" ? item.amountMinor : -item.amountMinor)), 0);
+    return { ...account, balance: account.openingBalanceMinor + movement };
+  }), [accounts, transactions]);
   const amount = (value: number) => settings.hideAmounts ? "••••" : yen.format(value);
 
   const openAdd = (kind?: Exclude<ModalKind, null>) => {
-    const next = kind ?? (active === "subscriptions" ? "subscription" : active === "budget" ? "budget" : "transaction");
+    const next = kind ?? (active === "subscriptions" ? "subscription" : active === "budget" ? "budget" : active === "reports" ? "recurring" : "transaction");
     if (next === "transaction") setType(settings.defaultKind);
     setError("");
     setModal(next);
@@ -151,7 +190,7 @@ export default function Home() {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const payload = { title: String(data.get("title") || "").trim(), note: String(data.get("note") || "").trim(), category: String(data.get("category") || "その他"), occurredOn: String(data.get("occurredOn") || ""), amountMinor: Number(data.get("amount")), kind: type };
+    const payload = { title: String(data.get("title") || "").trim(), note: String(data.get("note") || "").trim(), category: String(data.get("category") || "その他"), occurredOn: String(data.get("occurredOn") || ""), amountMinor: Number(data.get("amount")), kind: type, accountId: String(data.get("accountId") || "") || null };
     setSaving(true); setError("");
     try {
       const body = await fetch("/api/transactions", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }).then((response) => readJson<{ transaction: Transaction }>(response));
@@ -188,6 +227,49 @@ export default function Home() {
     finally { setSaving(false); }
   };
 
+  const addAccount = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const accountType = String(data.get("type"));
+    setSaving(true); setError("");
+    try {
+      const body = await fetch("/api/app-data", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "account", name: data.get("name"), type: accountType, openingBalanceMinor: Number(data.get("openingBalance")), closingDay: accountType === "credit_card" ? Number(data.get("closingDay")) : null, billingDay: accountType === "credit_card" ? Number(data.get("billingDay")) : null, paymentAccountId: accountType === "credit_card" ? data.get("paymentAccountId") : null }) }).then((response) => readJson<{ account: Account }>(response));
+      setAccounts((current) => [...current, body.account]);
+      form.reset(); setModal(null); showToast("口座・カードを追加しました");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "保存できませんでした。"); }
+    finally { setSaving(false); }
+  };
+
+  const addRecurring = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setSaving(true); setError("");
+    try {
+      const body = await fetch("/api/app-data", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ resource: "recurring", title: data.get("title"), note: data.get("note"), category: data.get("category"), amountMinor: Number(data.get("amount")), kind: type, accountId: data.get("accountId"), frequency: data.get("frequency"), nextRunOn: data.get("nextRunOn"), dayOfMonth: Number(String(data.get("nextRunOn")).slice(8, 10)) }) }).then((response) => readJson<{ recurringTransaction: RecurringTransaction }>(response));
+      setRecurringTransactions((current) => [...current, body.recurringTransaction].sort((a, b) => a.nextRunOn.localeCompare(b.nextRunOn)));
+      form.reset(); setModal(null); showToast("定期取引を追加しました");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "保存できませんでした。"); }
+    finally { setSaving(false); }
+  };
+
+  const importCsv = async (file: File) => {
+    if (!file.name.toLowerCase().endsWith(".csv")) return showToast("CSVファイルを選択してください");
+    setSaving(true); setError("");
+    try {
+      const csv = await file.text();
+      const body = await fetch("/api/transactions/import", { method: "POST", credentials: "same-origin", headers: { "content-type": "text/csv; charset=utf-8" }, body: csv }).then((response) => readJson<{ imported: number }>(response));
+      await loadData();
+      showToast(`${body.imported}件を取り込みました`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "CSVを取り込めませんでした。"); }
+    finally { setSaving(false); }
+  };
+
+  const exportCsv = () => {
+    window.location.assign("/api/transactions/export");
+  };
+
   const saveSettings = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSaving(true); setError("");
@@ -198,12 +280,14 @@ export default function Home() {
     finally { setSaving(false); }
   };
 
-  const removeItem = async (resource: "subscription" | "budget", id: string, label: string) => {
+  const removeItem = async (resource: "subscription" | "budget" | "account" | "recurring", id: string, label: string) => {
     if (!window.confirm(`「${label}」を削除しますか？`)) return;
     const response = await fetch(`/api/app-data?resource=${resource}&id=${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" });
     if (!response.ok) return showToast("削除できませんでした");
     if (resource === "subscription") setSubscriptions((current) => current.filter((item) => item.id !== id));
-    else setBudgets((current) => current.filter((item) => item.id !== id));
+    if (resource === "budget") setBudgets((current) => current.filter((item) => item.id !== id));
+    if (resource === "account") setAccounts((current) => current.filter((item) => item.id !== id));
+    if (resource === "recurring") setRecurringTransactions((current) => current.filter((item) => item.id !== id));
     showToast("削除しました");
   };
 
@@ -214,7 +298,7 @@ export default function Home() {
     else showToast("削除できませんでした");
   };
 
-  const topAddLabel = active === "subscriptions" ? "サブスクを追加" : active === "budget" ? "予算を追加" : "取引を追加";
+  const topAddLabel = active === "subscriptions" ? "サブスクを追加" : active === "budget" ? "予算を追加" : active === "reports" ? "定期取引を追加" : "取引を追加";
 
   return (
     <main className="app-shell">
@@ -268,8 +352,21 @@ export default function Home() {
               {active === "transactions" && <>
                 <PageHeading eyebrow="TRANSACTIONS" title="取引" copy="収入と支出を月ごとに確認・追加できます。"><MonthSwitcher year={year} monthIndex={monthIndex} setMonthIndex={setMonthIndex} /></PageHeading>
                 <article className="panel transactions-panel"><PanelTitle eyebrow="MONTHLY RECORDS" title={`${monthIndex + 1}月の取引`} addLabel="取引を追加" onAdd={() => setModal("transaction")} />
-                  {filteredTransactions.length ? <div className="transaction-list">{filteredTransactions.map((item) => <div className="transaction" key={item.id}><span className="transaction-mark" style={{ background: `${categoryColors[item.category] ?? categoryColors.その他}2e` }}>{item.category.slice(0, 1)}</span><span className="transaction-info"><strong>{item.title}</strong><small>{item.note || item.category} · {formatDate(item.occurredOn)}</small></span><span className="transaction-category">{item.category}</span><strong className={`${item.kind} private-amount`}>{item.kind === "income" ? "+" : "−"}{settings.hideAmounts ? "••••" : yen.format(item.amountMinor).replace("￥", "¥")}</strong><button className="delete-transaction" aria-label={`${item.title}を削除`} onClick={() => void removeTransaction(item)}>×</button></div>)}</div> : <EmptyState text={query ? "検索条件に一致する取引がありません。" : "まだ取引がありません。"} label="取引を追加" action={() => setModal("transaction")} />}
+                  <div className="transaction-tools">
+                    <label>表示する口座<select value={accountFilter} onChange={(event) => setAccountFilter(event.target.value)}><option value="all">すべての口座</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
+                    <button type="button" onClick={exportCsv}>CSVエクスポート</button>
+                    <label className="csv-import">CSVインポート<input type="file" accept=".csv,text/csv" disabled={saving} onChange={(event) => { const file = event.target.files?.[0]; if (file) void importCsv(file); event.currentTarget.value = ""; }} /></label>
+                  </div>
+                  {filteredTransactions.length ? <div className="transaction-list">{filteredTransactions.map((item) => <div className="transaction" key={item.id}><span className="transaction-mark" style={{ background: `${categoryColors[item.category] ?? categoryColors.その他}2e` }}>{item.category.slice(0, 1)}</span><span className="transaction-info"><strong>{item.title}</strong><small>{item.note || item.category} · {accountNames.get(item.accountId || "") || "口座未設定"} · {formatDate(item.occurredOn)}</small></span><span className="transaction-category">{item.category}</span><strong className={`${item.kind} private-amount`}>{item.kind === "income" ? "+" : "−"}{settings.hideAmounts ? "••••" : yen.format(item.amountMinor).replace("￥", "¥")}</strong><button className="delete-transaction" aria-label={`${item.title}を削除`} onClick={() => void removeTransaction(item)}>×</button></div>)}</div> : <EmptyState text={query || accountFilter !== "all" ? "条件に一致する取引がありません。" : "まだ取引がありません。"} label="取引を追加" action={() => setModal("transaction")} />}
                 </article>
+                <section className="management-grid">
+                  <article className="panel"><PanelTitle eyebrow="ACCOUNTS & CARDS" title="口座・カード" addLabel="口座を追加" onAdd={() => setModal("account")} />
+                    {accountBalances.length ? <div className="account-grid">{accountBalances.map((account) => <article className={`account-card ${account.type}`} key={account.id}><div><small>{accountTypeLabels[account.type]}</small><h3>{account.name}</h3>{account.type === "credit_card" && <p>{account.closingDay}日締め・{account.billingDay}日支払い</p>}</div><span>{account.type === "credit_card" ? "利用額（概算）" : "現在残高（概算）"}<strong className="private-amount">{amount(account.balance)}</strong></span><button aria-label={`${account.name}を削除`} onClick={() => void removeItem("account", account.id, account.name)}>×</button></article>)}</div> : <EmptyState text="現金、銀行口座、カード、電子マネーをまとめて管理できます。" label="口座を追加" action={() => setModal("account")} />}
+                  </article>
+                  <article className="panel"><PanelTitle eyebrow="RECURRING" title="定期取引" addLabel="定期取引を追加" onAdd={() => setModal("recurring")} />
+                    {recurringTransactions.length ? <div className="recurring-list">{recurringTransactions.map((item) => <article className="recurring-card" key={item.id}><span className="recurring-mark">↻</span><div><h3>{item.title}</h3><p>{item.frequency === "monthly" ? "毎月" : "毎週"}・次回 {formatDate(item.nextRunOn)}・{accountNames.get(item.accountId || "") || "口座未設定"}</p></div><strong className="private-amount">{item.kind === "income" ? "+" : "−"}{amount(item.amountMinor)}</strong><button aria-label={`${item.title}を削除`} onClick={() => void removeItem("recurring", item.id, item.title)}>×</button></article>)}</div> : <EmptyState text="家賃や給与などを登録すると、毎日自動で取引へ反映します。" label="定期取引を追加" action={() => setModal("recurring")} />}
+                  </article>
+                </section>
               </>}
 
               {active === "subscriptions" && <>
@@ -286,6 +383,20 @@ export default function Home() {
                     {budgets.length ? <div className="budget-list">{budgets.map((item) => { const spent = categoryTotals.find((entry) => entry.name === item.category)?.value ?? 0; const progress = Math.min(100, Math.round(spent / item.limitMinor * 100)); return <article className={`budget-card ${progress >= settings.budgetAlertPercent ? "warning" : ""}`} key={item.id}><div><span style={{ background: categoryColors[item.category] ?? categoryColors.その他 }}>{item.category.slice(0, 1)}</span><div><h3>{item.category}</h3><p><b className="private-amount">{amount(spent)}</b> / <span className="private-amount">{amount(item.limitMinor)}</span></p></div><strong>{progress}%</strong><button aria-label={`${item.category}予算を削除`} onClick={() => void removeItem("budget", item.id, `${item.category}予算`)}>×</button></div><div className="budget-progress"><i style={{ width: `${progress}%` }}></i></div></article>; })}</div> : <EmptyState text="カテゴリ別の予算を設定すると、使いすぎを確認できます。" label="予算を追加" action={() => setModal("budget")} />}
                   </article>
                   <CashflowPanel sixMonths={sixMonths} chartMax={chartMax} monthIndex={monthIndex} income={totals.income} expense={totals.expense} amount={amount} />
+                </section>
+              </>}
+
+              {active === "reports" && <>
+                <PageHeading eyebrow="ANNUAL REPORT" title={`${reportYear}年 年間レポート`} copy="1年間の収支、月別推移、支出カテゴリをまとめて振り返れます。"><div className="month-switcher"><button aria-label="前年" onClick={() => setReportYear((value) => value - 1)}>‹</button><strong>{reportYear}年</strong><button aria-label="翌年" onClick={() => setReportYear((value) => value + 1)}>›</button></div></PageHeading>
+                <section className="annual-kpis" aria-label="年間集計">
+                  <article><small>年間収入</small><strong className="private-amount green">{amount(annualTotals.income)}</strong></article>
+                  <article><small>年間支出</small><strong className="private-amount coral">{amount(annualTotals.expense)}</strong></article>
+                  <article><small>年間収支</small><strong className="private-amount">{amount(annualTotals.income - annualTotals.expense)}</strong></article>
+                  <article><small>貯蓄率</small><strong>{annualTotals.income ? Math.round((annualTotals.income - annualTotals.expense) / annualTotals.income * 100) : 0}%</strong></article>
+                </section>
+                <section className="annual-layout">
+                  <article className="panel annual-chart-panel" tabIndex={0} aria-label="横にスクロールできる月別収支グラフ"><div className="panel-header"><div><p className="eyebrow">12 MONTHS</p><h2>月別の収支</h2></div><div className="legend"><span><i className="income-dot"></i>収入</span><span><i className="expense-dot"></i>支出</span></div></div><div className="annual-chart" role="img" aria-label={`${reportYear}年の月別収支グラフ`}>{annualMonths.map((month) => <div className="annual-bar" key={month.label}><div><i className="income-bar" style={{ height: `${month.income / annualMax * 100}%` }}></i><i className="expense-bar" style={{ height: `${month.expense / annualMax * 100}%` }}></i></div><span>{month.label.replace("月", "")}</span></div>)}</div></article>
+                  <article className="panel"><PanelTitle eyebrow="CATEGORIES" title="年間支出の内訳" addLabel="取引を追加" onAdd={() => setModal("transaction")} />{annualCategories.length ? <div className="annual-category-list">{annualCategories.map((item) => <button key={item.name} onClick={() => { setQuery(item.name); selectTab("transactions"); }}><i style={{ background: categoryColors[item.name] ?? categoryColors.その他 }}></i><span><b>{item.name}</b><small>{item.percent}%</small></span><strong className="private-amount">{amount(item.value)}</strong></button>)}</div> : <EmptyState text="対象年の支出データがありません。" label="取引を追加" action={() => setModal("transaction")} />}</article>
                 </section>
               </>}
 
@@ -324,9 +435,11 @@ export default function Home() {
       {active !== "settings" && <button className="mobile-context-add" aria-label={topAddLabel} onClick={() => openAdd()}>＋</button>}
 
       {modal && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><button className="modal-close" aria-label="閉じる" onClick={() => setModal(null)}>×</button>
-        {modal === "transaction" && <><p className="eyebrow">QUICK ENTRY</p><h2 id="modal-title">新しい取引を記録</h2><p>保存すると、ホームとレポートへすぐ反映されます。</p><div className="type-switch"><button className={type === "expense" ? "active" : ""} onClick={() => setType("expense")}>支出</button><button className={type === "income" ? "active" : ""} onClick={() => setType("income")}>収入</button></div><form onSubmit={addTransaction}><label>内容<input name="title" autoFocus required maxLength={80} placeholder="例：スーパーで買い物" /></label><label>金額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" placeholder="0" /></div></label><div className="form-grid"><label>日付<input name="occurredOn" required type="date" defaultValue={now.toISOString().slice(0, 10)} /></label><label>カテゴリ<select name="category" defaultValue={type === "income" ? "収入" : "食費"}>{type === "income" && <option>収入</option>}{categories.map((category) => <option key={category}>{category}</option>)}</select></label></div><label>メモ（任意）<input name="note" maxLength={160} placeholder="補足を入力" /></label><ModalActions saving={saving} close={() => setModal(null)} error={error} /></form></>}
+        {modal === "transaction" && <><p className="eyebrow">QUICK ENTRY</p><h2 id="modal-title">新しい取引を記録</h2><p>保存すると、ホームとレポートへすぐ反映されます。</p><div className="type-switch"><button type="button" className={type === "expense" ? "active" : ""} onClick={() => setType("expense")}>支出</button><button type="button" className={type === "income" ? "active" : ""} onClick={() => setType("income")}>収入</button></div><form onSubmit={addTransaction}><label>内容<input name="title" autoFocus required maxLength={80} placeholder="例：スーパーで買い物" /></label><label>金額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" placeholder="0" /></div></label><div className="form-grid"><label>日付<input name="occurredOn" required type="date" defaultValue={now.toISOString().slice(0, 10)} /></label><label>カテゴリ<select name="category" defaultValue={type === "income" ? "収入" : "食費"}>{type === "income" && <option>収入</option>}{categories.map((category) => <option key={category}>{category}</option>)}</select></label></div><label>口座・カード<select name="accountId" defaultValue=""><option value="">未設定</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label><label>メモ（任意）<input name="note" maxLength={160} placeholder="補足を入力" /></label><ModalActions saving={saving} close={() => setModal(null)} error={error} /></form></>}
         {modal === "subscription" && <><p className="eyebrow">SUBSCRIPTION</p><h2 id="modal-title">サブスクを追加</h2><p>月額サービスと毎月の請求日を登録します。</p><form onSubmit={addSubscription}><label>サービス名<input name="name" autoFocus required maxLength={80} placeholder="例：動画配信サービス" /></label><label>月額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" placeholder="0" /></div></label><div className="form-grid"><label>請求日<input name="billingDay" required type="number" min="1" max="31" defaultValue="1" /></label><label>カテゴリ<select name="category" defaultValue="暮らし">{categories.map((category) => <option key={category}>{category}</option>)}</select></label></div><ModalActions saving={saving} close={() => setModal(null)} error={error} /></form></>}
         {modal === "budget" && <><p className="eyebrow">MONTHLY BUDGET</p><h2 id="modal-title">カテゴリ予算を設定</h2><p>同じカテゴリを選ぶと、現在の予算を更新します。</p><form onSubmit={addBudget}><label>カテゴリ<select name="category" autoFocus defaultValue="食費">{categories.map((category) => <option key={category}>{category}</option>)}</select></label><label>月間上限<div className="amount-input"><span>¥</span><input name="limit" required type="number" min="1" max="999999999" placeholder="0" /></div></label><ModalActions saving={saving} close={() => setModal(null)} error={error} /></form></>}
+        {modal === "account" && <><p className="eyebrow">ACCOUNTS & CARDS</p><h2 id="modal-title">口座・カードを追加</h2><p>取引先を分けて、口座ごとの残高やカード利用額を確認できます。</p><form onSubmit={addAccount}><label>名前<input name="name" autoFocus required maxLength={80} placeholder="例：生活費口座" /></label><label>種類<select name="type" defaultValue="bank"><option value="cash">現金</option><option value="bank">銀行口座</option><option value="credit_card">クレジットカード</option><option value="e_money">電子マネー</option></select></label><label>開始残高・利用額<div className="amount-input"><span>¥</span><input name="openingBalance" required type="number" min="0" max="999999999" defaultValue="0" /></div></label><fieldset className="card-details"><legend>クレジットカードの場合</legend><div className="form-grid"><label>締め日<input name="closingDay" type="number" min="1" max="31" defaultValue="15" /></label><label>支払日<input name="billingDay" type="number" min="1" max="31" defaultValue="10" /></label></div><label>引落口座<select name="paymentAccountId" defaultValue=""><option value="">未設定</option>{accounts.filter((account) => account.type === "bank").map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label></fieldset><ModalActions saving={saving} close={() => setModal(null)} error={error} /></form></>}
+        {modal === "recurring" && <><p className="eyebrow">AUTOMATION</p><h2 id="modal-title">定期取引を追加</h2><p>次回日を起点に、毎週または毎月、自動で取引を登録します。</p><div className="type-switch"><button type="button" className={type === "expense" ? "active" : ""} onClick={() => setType("expense")}>支出</button><button type="button" className={type === "income" ? "active" : ""} onClick={() => setType("income")}>収入</button></div><form onSubmit={addRecurring}><label>内容<input name="title" autoFocus required maxLength={80} placeholder="例：家賃" /></label><label>金額<div className="amount-input"><span>¥</span><input name="amount" required type="number" min="1" max="999999999" /></div></label><div className="form-grid"><label>繰り返し<select name="frequency" defaultValue="monthly"><option value="monthly">毎月</option><option value="weekly">毎週</option></select></label><label>次回登録日<input name="nextRunOn" required type="date" defaultValue={now.toISOString().slice(0, 10)} /></label></div><div className="form-grid"><label>カテゴリ<select name="category" defaultValue={type === "income" ? "収入" : "住まい"}>{type === "income" && <option>収入</option>}{categories.map((category) => <option key={category}>{category}</option>)}</select></label><label>口座・カード<select name="accountId" defaultValue=""><option value="">未設定</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label></div><label>メモ（任意）<input name="note" maxLength={160} /></label><ModalActions saving={saving} close={() => setModal(null)} error={error} /></form></>}
       </section></div>}
       {toast && <div className="toast" role="status"><span>✓</span>{toast}</div>}
     </main>

@@ -9,8 +9,14 @@ export const transactions = sqliteTable("transactions", {
   occurredOn: text("occurred_on").notNull(),
   amountMinor: integer("amount_minor").notNull(),
   kind: text("kind", { enum: ["income", "expense"] }).notNull(),
+  accountId: text("account_id"),
+  recurringId: text("recurring_id"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-}, (table) => [index("idx_transactions_user_date").on(table.userId, table.occurredOn)]);
+}, (table) => [
+  index("idx_transactions_user_date").on(table.userId, table.occurredOn),
+  index("idx_transactions_user_account_date").on(table.userId, table.accountId, table.occurredOn),
+  uniqueIndex("idx_transactions_recurring_occurrence").on(table.userId, table.recurringId, table.occurredOn),
+]);
 
 export type Transaction = typeof transactions.$inferSelect;
 
@@ -47,10 +53,45 @@ export const userSettings = sqliteTable("user_settings", {
   hideAmounts: integer("hide_amounts", { mode: "boolean" }).notNull().default(false),
   monthStartDay: integer("month_start_day").notNull().default(1),
   defaultKind: text("default_kind", { enum: ["expense", "income"] }).notNull().default("expense"),
-  defaultTab: text("default_tab", { enum: ["overview", "transactions", "subscriptions", "budget"] }).notNull().default("overview"),
+  defaultTab: text("default_tab", { enum: ["overview", "transactions", "subscriptions", "budget", "reports"] }).notNull().default("overview"),
   budgetAlerts: integer("budget_alerts", { mode: "boolean" }).notNull().default(true),
   budgetAlertPercent: integer("budget_alert_percent").notNull().default(80),
   billReminders: integer("bill_reminders", { mode: "boolean" }).notNull().default(true),
   weeklySummary: integer("weekly_summary", { mode: "boolean" }).notNull().default(false),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+export const accounts = sqliteTable("accounts", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  name: text("name").notNull(),
+  type: text("type", { enum: ["cash", "bank", "credit_card", "e_money"] }).notNull(),
+  openingBalanceMinor: integer("opening_balance_minor").notNull().default(0),
+  closingDay: integer("closing_day"),
+  billingDay: integer("billing_day"),
+  paymentAccountId: text("payment_account_id"),
+  isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_accounts_user_active").on(table.userId, table.isActive),
+]);
+
+export const recurringTransactions = sqliteTable("recurring_transactions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  title: text("title").notNull(),
+  note: text("note").notNull().default(""),
+  category: text("category").notNull(),
+  amountMinor: integer("amount_minor").notNull(),
+  kind: text("kind", { enum: ["income", "expense"] }).notNull(),
+  accountId: text("account_id"),
+  frequency: text("frequency", { enum: ["weekly", "monthly"] }).notNull(),
+  dayOfMonth: integer("day_of_month"),
+  weekday: integer("weekday"),
+  nextRunOn: text("next_run_on").notNull(),
+  isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_recurring_user_due").on(table.userId, table.isActive, table.nextRunOn),
+]);

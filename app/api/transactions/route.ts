@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { getDb } from "../../../db";
-import { transactions } from "../../../db/schema";
+import { accounts, transactions } from "../../../db/schema";
 import { getAccessUser } from "../../cloudflare-access";
 
 type AuthenticationResult =
@@ -68,6 +68,7 @@ export async function POST(request: Request) {
       occurredOn?: string;
       amountMinor?: number;
       kind?: string;
+      accountId?: string | null;
     };
     const title = payload.title?.trim() ?? "";
     const note = payload.note?.trim() ?? "";
@@ -80,6 +81,7 @@ export async function POST(request: Request) {
         : payload.kind === "expense"
           ? "expense"
           : null;
+    const accountId = payload.accountId?.trim() || null;
 
     if (
       !title ||
@@ -95,6 +97,20 @@ export async function POST(request: Request) {
       );
     }
 
+    if (accountId) {
+      const [account] = await getDb()
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(and(eq(accounts.id, accountId), eq(accounts.userId, auth.userId)))
+        .limit(1);
+      if (!account) {
+        return Response.json(
+          { error: "口座・カードが見つかりません。" },
+          { status: 400 },
+        );
+      }
+    }
+
     const row = {
       id: crypto.randomUUID(),
       userId: auth.userId,
@@ -104,6 +120,8 @@ export async function POST(request: Request) {
       occurredOn,
       amountMinor,
       kind,
+      accountId,
+      recurringId: null,
       createdAt: new Date(),
     } as const;
 
