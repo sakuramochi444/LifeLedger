@@ -1,6 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "../../../db";
-import { accounts, budgets, recurringTransactions, subscriptions, userSettings } from "../../../db/schema";
+import { accounts, budgets, categories, recurringTransactions, subscriptions, userSettings } from "../../../db/schema";
 import { getAccessUser } from "../../cloudflare-access";
 
 const DEFAULT_SETTINGS = {
@@ -41,12 +41,13 @@ export async function GET(request: Request) {
 
   try {
     const db = getDb();
-    const [subscriptionRows, budgetRows, settingsRows, accountRows, recurringRows] = await Promise.all([
+    const [subscriptionRows, budgetRows, settingsRows, accountRows, recurringRows, categoryRows] = await Promise.all([
       db.select().from(subscriptions).where(eq(subscriptions.userId, auth.userId)).orderBy(asc(subscriptions.billingDay)),
       db.select().from(budgets).where(eq(budgets.userId, auth.userId)).orderBy(asc(budgets.category)),
       db.select().from(userSettings).where(eq(userSettings.userId, auth.userId)).limit(1),
       db.select().from(accounts).where(eq(accounts.userId, auth.userId)).orderBy(asc(accounts.createdAt)),
       db.select().from(recurringTransactions).where(eq(recurringTransactions.userId, auth.userId)).orderBy(asc(recurringTransactions.nextRunOn)),
+      db.select().from(categories).where(eq(categories.userId, auth.userId)).orderBy(asc(categories.createdAt)),
     ]);
     const saved = settingsRows[0];
     return Response.json({
@@ -54,6 +55,7 @@ export async function GET(request: Request) {
       budgets: budgetRows,
       accounts: accountRows,
       recurringTransactions: recurringRows,
+      categories: categoryRows,
       settings: saved ? {
         displayName: saved.displayName,
         lifeStage: saved.lifeStage,
@@ -90,7 +92,7 @@ export async function POST(request: Request) {
       const amountMinor = Math.round(Number(payload.amountMinor));
       const billingDay = Math.round(Number(payload.billingDay));
       if (!name || name.length > 80 || !category || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || billingDay < 1 || billingDay > 31) {
-        return Response.json({ error: "サブスクの入力内容を確認してください。" }, { status: 400 });
+        return Response.json({ error: "定期購入の入力内容を確認してください。" }, { status: 400 });
       }
       const row = {
         id: crypto.randomUUID(),
@@ -104,6 +106,20 @@ export async function POST(request: Request) {
       };
       await db.insert(subscriptions).values(row);
       return Response.json({ subscription: row }, { status: 201 });
+    }
+
+    if (resource === "category") {
+      const name = String(payload.name ?? "").trim();
+      const kind = payload.kind === "income" ? "income" : payload.kind === "expense" ? "expense" : null;
+      const color = /^#[0-9a-fA-F]{6}$/.test(String(payload.color ?? "")) ? String(payload.color) : "#6f91ae";
+      if (!name || name.length > 40 || !kind) {
+        return Response.json({ error: "カテゴリ名と種類を確認してください。" }, { status: 400 });
+      }
+      const [duplicate] = await db.select({ id: categories.id }).from(categories).where(and(eq(categories.userId, auth.userId), eq(categories.kind, kind), eq(categories.name, name))).limit(1);
+      if (duplicate) return Response.json({ error: "同じ名前のカテゴリがすでにあります。" }, { status: 409 });
+      const row = { id: crypto.randomUUID(), userId: auth.userId, name, kind, color, createdAt: new Date() };
+      await db.insert(categories).values(row);
+      return Response.json({ category: row }, { status: 201 });
     }
 
     if (resource === "budget") {
@@ -264,11 +280,11 @@ export async function PATCH(request: Request) {
       const amountMinor = Math.round(Number(payload.amountMinor));
       const billingDay = Math.round(Number(payload.billingDay));
       if (!name || name.length > 80 || !category || !Number.isSafeInteger(amountMinor) || amountMinor <= 0 || billingDay < 1 || billingDay > 31) {
-        return Response.json({ error: "サブスクの入力内容を確認してください。" }, { status: 400 });
+        return Response.json({ error: "定期購入の入力内容を確認してください。" }, { status: 400 });
       }
       await db.update(subscriptions).set({ name, amountMinor, billingDay, category }).where(and(eq(subscriptions.id, id), eq(subscriptions.userId, auth.userId)));
       const [saved] = await db.select().from(subscriptions).where(and(eq(subscriptions.id, id), eq(subscriptions.userId, auth.userId))).limit(1);
-      if (!saved) return Response.json({ error: "サブスクが見つかりません。" }, { status: 404 });
+      if (!saved) return Response.json({ error: "定期購入が見つかりません。" }, { status: 404 });
       return Response.json({ subscription: saved });
     }
 
@@ -342,7 +358,7 @@ export async function DELETE(request: Request) {
     const url = new URL(request.url);
     const resource = url.searchParams.get("resource");
     const id = url.searchParams.get("id");
-    if (!id || !["subscription", "budget", "account", "recurring"].includes(resource ?? "")) {
+    if (!id || !["subscription", "budget", "account", "recurring", "category"].includes(resource ?? "")) {
       return Response.json({ error: "削除対象が正しくありません。" }, { status: 400 });
     }
     const db = getDb();
@@ -350,6 +366,7 @@ export async function DELETE(request: Request) {
     if (resource === "budget") await db.delete(budgets).where(and(eq(budgets.id, id), eq(budgets.userId, auth.userId)));
     if (resource === "account") await db.delete(accounts).where(and(eq(accounts.id, id), eq(accounts.userId, auth.userId)));
     if (resource === "recurring") await db.delete(recurringTransactions).where(and(eq(recurringTransactions.id, id), eq(recurringTransactions.userId, auth.userId)));
+    if (resource === "category") await db.delete(categories).where(and(eq(categories.id, id), eq(categories.userId, auth.userId)));
     return Response.json({ ok: true });
   } catch (error) {
     return fail(error);

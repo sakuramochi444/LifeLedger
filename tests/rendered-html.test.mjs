@@ -100,3 +100,20 @@ test("設定を右上のダイアログへ集約し学生向け設定を永続�
   assert.match(migration, /ADD `life_stage` text DEFAULT 'general' NOT NULL/);
   assert.match(api, /lifeStage/);
 });
+
+test("カスタムカテゴリをD1へユーザー単位で保存し、スマホナビを5等分する", async () => {
+  const [page, schema, migration, api, css] = await Promise.all([
+    source("app/page.tsx"),
+    source("db/schema.ts"),
+    source("drizzle/0006_dashing_the_twelve.sql"),
+    source("app/api/app-data/route.ts"),
+    source("app/globals.css"),
+  ]);
+  assert.match(schema, /export const categories = sqliteTable/);
+  assert.match(migration, /CREATE TABLE `categories`/);
+  assert.match(api, /eq\(categories\.userId, auth\.userId\)/);
+  assert.match(page, /resource: "category"/);
+  assert.match(page, /label: "定期購入"/);
+  assert.match(page, /icon: "⇄", label: "取引"/);
+  assert.match(css, /\.mobile-nav>button\{flex:1 1 20%;width:20%/);
+});

@@ -44,6 +44,18 @@ export const budgets = sqliteTable("budgets", {
   uniqueIndex("idx_budgets_user_category").on(table.userId, table.category),
 ]);
 
+export const categories = sqliteTable("categories", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  name: text("name").notNull(),
+  kind: text("kind", { enum: ["income", "expense"] }).notNull(),
+  color: text("color").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  uniqueIndex("idx_categories_user_kind_name").on(table.userId, table.kind, table.name),
+  index("idx_categories_user_created").on(table.userId, table.createdAt),
+]);
+
 export const userSettings = sqliteTable("user_settings", {
   userId: text("user_id").primaryKey(),
   displayName: text("display_name").notNull().default(""),

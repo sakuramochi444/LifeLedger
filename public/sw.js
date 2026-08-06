@@ -1,4 +1,4 @@
-const CACHE_NAME = "lifeledger-static-v2";
+const CACHE_NAME = "lifeledger-static-v3";
 const APP_SHELL = [
   "/offline.html",
   "/manifest.webmanifest",

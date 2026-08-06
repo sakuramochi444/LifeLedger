@@ -31,7 +31,7 @@ test("定期取引と口座カードの管理欄を表示する", async ({ page 
 
 test("各項目を既存値から編集し、定期支出を固定費へ含める", async ({ page }) => {
   await expect(page.getByText(/[¥￥]72,000/)).toBeVisible();
-  await expect(page.getByText("サブスク1件・定期取引1件（月額換算）")).toBeVisible();
+  await expect(page.getByText("定期購入1件・定期取引1件（月額換算）")).toBeVisible();
 
   await page.getByRole("tab").filter({ hasText: "取引" }).first().click();
   await page.getByRole("button", { name: "食料品を編集" }).click();
@@ -48,7 +48,7 @@ test("各項目を既存値から編集し、定期支出を固定費へ含め�
   await expect(page.getByLabel("内容")).toHaveValue("家賃");
   await page.getByRole("button", { name: "閉じる" }).click();
 
-  await page.getByRole("tab").filter({ hasText: "サブスク" }).first().click();
+  await page.getByRole("tab").filter({ hasText: "定期購入" }).first().click();
   await page.getByRole("button", { name: "動画サービスを編集" }).click();
   await expect(page.getByLabel("サービス名")).toHaveValue("動画サービス");
   await page.getByRole("button", { name: "閉じる" }).click();
@@ -65,6 +65,16 @@ test("右上の設定ボタンから個人設定をポップアップ表示す�
   const control = page.locator(".push-control");
   await expect(control).toContainText("プッシュ通知");
   await expect(control).toContainText(/有効|無効/);
+});
+
+test("個人設定でカテゴリを追加・削除できる", async ({ page }) => {
+  await page.getByRole("button", { name: "個人設定を開く" }).click();
+  await page.getByLabel("新しいカテゴリ名").fill("ペット");
+  await page.getByRole("button", { name: "追加", exact: true }).click();
+  await expect(page.getByRole("button", { name: "ペットを削除" })).toHaveCount(1);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "ペットを削除" }).click();
+  await expect(page.getByText("ペット", { exact: true })).toHaveCount(0);
 });
 
 test("学生向け利用スタイルと収支カテゴリを選択できる", async ({ page }) => {
@@ -87,4 +97,5 @@ test("スマホ幅で横にはみ出さず、入力時の自動ズーム対策�
   await page.getByRole("button", { name: "取引を追加", exact: true }).last().click();
   const fontSize = await page.getByLabel("内容").evaluate((input) => Number.parseFloat(getComputedStyle(input).fontSize));
   expect(fontSize).toBeGreaterThanOrEqual(16);
+  await expect(page.locator(".mobile-nav > button")).toHaveCount(5);
 });
