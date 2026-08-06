@@ -1,100 +1,154 @@
-# vinext-starter
+# LifeLedger
 
-A clean full-stack starter running on
-[vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
-Drizzle support.
+暮らしのお金を、ひと目で把握できる個人向け家計管理Webアプリです。
 
-## Prerequisites
+収入・支出の記録だけでなく、月次集計、カテゴリ分析、サブスクリプション、予算、個人設定までを一つの画面で管理できます。PCとスマートフォンの両方で日常的に使えることを重視し、PWAとしてインストールできるようにしました。
 
-- Node.js `>=22.13.0`
+[デモを見る](https://lifeledger.0404taichi8.workers.dev)
 
-## Quick Start
+> デモ環境は個人データを扱うため、Cloudflare Accessで限定公開しています。閲覧には許可されたアカウントが必要です。
+
+![LifeLedgerのダッシュボード](./public/og.png)
+
+## このプロジェクトについて
+
+家計簿は入力項目や情報量が多くなりやすく、スマートフォンでは「目的の機能まで遠い」「数字が一覧しづらい」という課題があります。
+
+LifeLedgerでは、機能をホーム・取引・サブスク・予算・設定の5つのタブへ分け、各画面から必要な項目をすぐ追加できる設計にしました。入力したデータはCloudflare D1へ保存し、集計結果をリアルタイムに画面へ反映します。
+
+## 主な機能
+
+- 収入・支出の登録、検索、削除
+- 月ごとの収支、平均支出、カテゴリ別内訳の自動集計
+- 直近6か月の収支推移
+- サブスクリプションと毎月の請求日の管理
+- カテゴリ別予算と利用率アラート
+- ライト・ダーク・システムテーマ
+- 4種類のアクセントカラー
+- 金額非表示、コンパクト表示、初期タブなどの個人設定
+- PC・タブレット・スマートフォン対応
+- PWAインストールとオフライン案内
+- Cloudflare Accessによる認証
+
+## 設計で工夫した点
+
+### 1. スマートフォンで迷わない操作
+
+長いダッシュボードをスクロールする構成ではなく、主要機能をタブで切り替える構成にしました。各カードや画面の「＋」から、その項目に合った入力フォームを直接開けます。
+
+iPhoneのノッチやホームインジケーターを考慮した安全領域、44px以上のタップ領域、入力フォーカス時の自動ズーム防止にも対応しています。
+
+### 2. 個人データを守る認証設計
+
+Cloudflare Accessが発行するJWTを、Worker側でJWKS・Issuer・Audienceまで検証しています。認証済みユーザーの安定したIDをすべてのレコードへ付与し、D1の検索・更新・削除でも必ずユーザーIDを条件に含めています。
+
+### 3. PWAキャッシュと家計データの分離
+
+Service Workerが保存するのは静的ファイルとオフライン案内だけです。APIレスポンス、認証情報、家計データはキャッシュしないため、端末のキャッシュから個人データが表示されることを防いでいます。
+
+Cloudflare Access配下でもマニフェストを取得できるよう、認証Cookieを含むPWA設定にしています。
+
+### 4. 設定もクラウドへ永続化
+
+表示名、テーマ、アクセントカラー、金額非表示、月の開始日、初期タブ、予算アラートなどをD1へ保存します。単なる端末設定ではなく、利用者の設定として端末をまたいで利用できる構成です。
+
+## システム構成
+
+```mermaid
+flowchart LR
+    U[Browser / Installed PWA] --> A[Cloudflare Access]
+    A --> W[Cloudflare Worker]
+    W --> UI[Vinext / React UI]
+    W --> API[Route Handlers]
+    API --> AUTH[Access JWT Verification]
+    API --> D1[(Cloudflare D1)]
+    W --> ASSETS[Static Assets]
+```
+
+## 使用技術
+
+| 分類 | 技術 |
+| --- | --- |
+| フロントエンド | React 19, Next.js 16 API, TypeScript |
+| ビルド | Vinext, Vite |
+| スタイリング | CSS, Tailwind CSS |
+| API | Next.js Route Handlers |
+| データベース | Cloudflare D1, Drizzle ORM |
+| 認証 | Cloudflare Zero Trust Access, JOSE |
+| インフラ | Cloudflare Workers, Wrangler |
+| PWA | Web App Manifest, Service Worker |
+
+## データ構成
+
+| テーブル | 用途 |
+| --- | --- |
+| `transactions` | 収入・支出 |
+| `subscriptions` | 月額サービスと請求日 |
+| `budgets` | カテゴリ別予算 |
+| `user_settings` | 表示・家計・通知設定 |
+
+すべての業務データは認証ユーザー単位で分離しています。日付検索やユーザー検索で利用する列にはインデックスを設定しています。
+
+## ローカルでの起動
+
+### 必要な環境
+
+- Node.js 22.13以上
+- npm
+
+### セットアップ
 
 ```bash
 npm install
+npx wrangler d1 migrations apply lifeledger-db --local --config wrangler.jsonc
 npm run dev
+```
+
+ローカル環境では開発用ユーザーが自動的に使用されます。アプリは、開発サーバーが表示するURLから確認できます。
+
+### 品質確認
+
+```bash
+npm run lint
 npm run build
 ```
 
-This starter does not use `wrangler.jsonc`.
+## Cloudflareへのデプロイ
 
-## Included Shape
+1. Cloudflare D1データベースを作成する
+2. `wrangler.jsonc`へD1とCloudflare Accessの設定を記入する
+3. D1マイグレーションを適用する
+4. ビルドしてWorkerをデプロイする
 
-- edit site code under `app/`
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `db/schema.ts` starts intentionally empty
-- `examples/d1/` contains an optional D1 example surface
-- `drizzle.config.ts` supports local migration generation when needed
-
-## Workspace Auth Headers
-
-Signed-in visitors receive both `oai-authenticated-user-id` and `oai-authenticated-user-email`. Private Sites require every visitor to sign in; public Sites may also have anonymous visitors, for whom neither header is present.
-
-The user ID is stable for the same user on the same Site and different across Sites. Email and name are intended for display or contact purposes.
-
-SIWC-authenticated workspace sites may also receive
-`oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty
-`name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by
-`oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
-
-Treat the full name as optional and fall back to email when it is absent:
-
-```tsx
-import { headers } from "next/headers";
-
-export default async function Home() {
-  const requestHeaders = await headers();
-  const userId = requestHeaders.get("oai-authenticated-user-id");
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
-
-  const displayName = fullName ?? email;
-  // ...
-}
+```bash
+npx wrangler d1 migrations apply lifeledger-db --remote --config wrangler.jsonc
+npm run build
+npx wrangler deploy
 ```
 
-## Optional Dispatch-Owned ChatGPT Sign-In
+## ディレクトリ構成
 
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs
-optional or required ChatGPT sign-in:
+```text
+app/
+├─ api/
+│  ├─ app-data/        # サブスク・予算・個人設定API
+│  └─ transactions/    # 取引API
+├─ cloudflare-access.ts
+├─ page.tsx
+├─ globals.css
+└─ pwa-register.tsx
+db/
+├─ index.ts
+└─ schema.ts
+drizzle/               # D1マイグレーション
+public/                # PWA・画像・静的ファイル
+worker/                # Cloudflare Workerエントリーポイント
+```
 
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
-  anonymous visitors through Sign in with ChatGPT.
-- Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
-  browser links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in
-  or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because
-  they depend on per-request identity headers.
+## 今後追加したい機能
 
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the
-OAuth cookies, and identity header injection. Do not implement app routes for
-those reserved paths. Routes that do not import and call the helper remain
-anonymous-compatible.
-
-SIWC establishes identity only; it does not prove workspace membership. Use the
-Sites hosting platform's access policy controls for workspace-wide restrictions,
-or enforce explicit server-side membership or allowlist checks.
-
-Use SIWC for account pages, user-specific dashboards, saved records, and write
-actions tied to the current ChatGPT user. Leave public content anonymous.
-
-## Useful Commands
-
-- `npm run dev`: start local development
-- `npm run build`: verify the vinext build output
-- `npm test`: build the starter and verify its rendered loading skeleton
-- `npm run db:generate`: generate Drizzle migrations after schema changes
-
-## Learn More
-
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+- CSVインポート・エクスポート
+- 定期取引の自動登録
+- 年間レポート
+- 複数口座・クレジットカード管理
+- E2Eテストとアクセシビリティテストの拡充
