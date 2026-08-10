@@ -208,6 +208,10 @@ export default function Home() {
       : (item.kind === "income" ? item.amountMinor : -item.amountMinor)), 0);
     return { ...account, balance: account.openingBalanceMinor + movement };
   }), [accounts, transactions]);
+  const totalAssets = useMemo(() => accountBalances
+    .filter((account) => account.isActive && account.type !== "credit_card")
+    .reduce((sum, account) => sum + account.balance, 0), [accountBalances]);
+  const assetAccountCount = accountBalances.filter((account) => account.isActive && account.type !== "credit_card").length;
   const amount = (value: number) => settings.hideAmounts ? "••••" : yen.format(value);
 
   const openAdd = (kind?: Exclude<ModalKind, null>) => {
@@ -421,10 +425,11 @@ export default function Home() {
                 <PageHeading eyebrow="MONTHLY OVERVIEW" title="暮らしのお金を、ひと目で。" copy="各機能はタブで整理。必要な情報だけに集中できます。">
                   <MonthSwitcher year={year} monthIndex={monthIndex} setMonthIndex={setMonthIndex} />
                 </PageHeading>
-                <section className="kpi-grid" aria-label="今月の概要">
-                  <article className="kpi-card balance-card"><div className="card-heading"><span>今月の収支</span><b className="trend positive">{monthTransactions.length}件</b></div><strong className="kpi-value private-amount">{amount(totals.income - totals.expense)}</strong><p>入力データからリアルタイム集計</p><span className="balance-orbit"></span></article>
+                <section className="kpi-grid" aria-label="資産と今月の概要">
+                  <article className="kpi-card balance-card"><div className="card-heading"><span>総資産</span><b className="trend positive">{assetAccountCount}口座</b></div><strong className="kpi-value private-amount">{amount(totalAssets)}</strong><p>現金・銀行・電子マネーの現在残高</p><span className="balance-orbit"></span></article>
                   <article className="kpi-card"><div className="card-heading"><span>収入</span><button className="icon-add" aria-label="収入を追加" onClick={() => { setType("income"); setModal("transaction"); }}>＋</button></div><strong className="kpi-value private-amount">{amount(totals.income)}</strong><p><b className="green">{monthTransactions.filter((item) => item.kind === "income").length}件</b> の収入</p></article>
                   <article className="kpi-card"><div className="card-heading"><span>支出</span><button className="icon-add coral-add" aria-label="支出を追加" onClick={() => { setType("expense"); setModal("transaction"); }}>＋</button></div><strong className="kpi-value private-amount">{amount(totals.expense)}</strong><p><b className="coral">{monthTransactions.filter((item) => item.kind === "expense").length}件</b> の支出</p></article>
+                  <article className="kpi-card"><div className="card-heading"><span>今月の収支</span><b className={`trend ${totals.income - totals.expense >= 0 ? "positive" : "negative"}`}>{monthTransactions.length}件</b></div><strong className="kpi-value private-amount">{amount(totals.income - totals.expense)}</strong><p>今月の収入から支出を差し引いた金額</p></article>
                   <article className="kpi-card"><div className="card-heading"><span>固定費</span><button className="icon-add amber-add" aria-label="定期取引を追加" onClick={() => openAdd("recurring")}>＋</button></div><strong className="kpi-value private-amount">{amount(fixedCostTotal)}</strong><p>定期購入{subscriptions.length}件・定期取引{recurringExpenseCount}件（月額換算）</p></article>
                 </section>
                 <section className="dashboard-grid">

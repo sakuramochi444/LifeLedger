@@ -7,6 +7,13 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByText("データを読み込んでいます…")).toBeHidden();
 });
 
+test("ホームに持っているお金の総額を表示する", async ({ page }) => {
+  const summary = page.getByRole("region", { name: "資産と今月の概要" });
+  await expect(summary).toContainText("総資産");
+  await expect(summary).toContainText(/[¥￥]95,800/);
+  await expect(summary).toContainText("現金・銀行・電子マネーの現在残高");
+});
+
 test("口座を指定して取引を追加し、年間レポートへ移動できる", async ({ page }) => {
   await page.getByRole("tab").filter({ hasText: "取引" }).first().click();
   await expect(page.getByRole("heading", { name: "生活口座" })).toBeVisible();
